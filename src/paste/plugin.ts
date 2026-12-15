@@ -1,11 +1,11 @@
 // Paste normalizer plugin: runs before the guard's policy plugin and reports drops.
 import { Extension } from '@tiptap/core';
-import type { Node as PMNode } from '@tiptap/pm/model';
-import { Slice } from '@tiptap/pm/model';
+import type { Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { emitContentReport, htmlPolicyOf } from '../guard/contentGuard';
 import { normalizePastedHtml } from './normalize';
+import { closeExternalTextblockEdges } from './edges';
 
 export const PASTE_NORMALIZER_KEY = 'rcmPasteNormalizer';
 
@@ -83,19 +83,3 @@ export const PasteNormalizer = Extension.create({
     ];
   },
 });
-
-/**
- * Close the synthetic edge openness of an external-HTML paste when the edge node is a
- * textblock (paragraph/heading — none of this schema's textblocks require content, so the
- * closed node is valid as-is): the pasted paragraphs then land as their own nodes, keeping
- * lineHeight/indent/margins, instead of merging into the host paragraph. Deeper structures
- * (lists, tables, isolating nodes) keep ProseMirror's fitting behaviour.
- */
-function closeExternalTextblockEdges(slice: Slice): Slice {
-  const closable = (node: PMNode | null | undefined): boolean =>
-    !!node && node.isTextblock && !node.type.spec.isolating && !node.type.spec.code;
-  const openStart = slice.openStart > 0 && closable(slice.content.firstChild) ? 0 : slice.openStart;
-  const openEnd = slice.openEnd > 0 && closable(slice.content.lastChild) ? 0 : slice.openEnd;
-  if (openStart === slice.openStart && openEnd === slice.openEnd) return slice;
-  return new Slice(slice.content, openStart, openEnd);
-}

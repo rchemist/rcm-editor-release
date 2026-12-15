@@ -4,7 +4,7 @@
 import type { Schema } from '@tiptap/pm/model';
 import { parseImageAlign } from '../extensions/image';
 import { parsePxInt } from '../extensions/cssLength';
-import { RAW_HTML_ATTR, rawHtmlPlaceholder } from '../extensions/rawHtml';
+import { RAW_HTML_ATTR, rawHtmlPlaceholder } from '../extensions/rawHtmlAttr';
 import { DEFAULT_IFRAME_HOSTS, isAllowedIframeSrc } from '../html/policy';
 import type { HtmlPolicy } from '../html/policy';
 

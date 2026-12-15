@@ -16,7 +16,7 @@
 // which is what `getLosslessHTML` hands back for unedited documents.
 import createDOMPurify from 'dompurify';
 import type { Config as DOMPurifyConfig, DOMPurify as DOMPurifyInstance } from 'dompurify';
-import { RAW_HTML_ATTR } from '../extensions/rawHtml';
+import { RAW_HTML_ATTR } from '../extensions/rawHtmlAttr';
 
 /** HTML input security policy (component prop `htmlPolicy`, core option `htmlPolicy`). */
 export type HtmlPolicy = 'sanitize' | 'trusted' | HtmlPolicyFn;

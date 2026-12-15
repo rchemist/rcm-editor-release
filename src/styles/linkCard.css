@@ -1,0 +1,57 @@
+/* Link card (memo-mode §5). `.rcm-link-card` is both the node view and the stored HTML. */
+.rcm-editor .rcm-link-card,
+.rcm-memo .rcm-link-card {
+  display: flex;
+  gap: var(--rcm-editor-space-3);
+  align-items: flex-start;
+  margin: 0 0 0.75em;
+  padding: var(--rcm-editor-space-3);
+  border: var(--rcm-editor-border-width) solid var(--rcm-editor-color-border);
+  border-radius: var(--rcm-editor-radius);
+  background: var(--rcm-editor-color-surface);
+  color: var(--rcm-editor-color-fg);
+  white-space: normal;
+  cursor: default;
+  user-select: none;
+}
+.rcm-editor .rcm-link-card.ProseMirror-selectednode,
+.rcm-memo .rcm-link-card.ProseMirror-selectednode {
+  outline: 2px solid var(--rcm-editor-color-accent);
+}
+.rcm-editor .rcm-link-card-body,
+.rcm-memo .rcm-link-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--rcm-editor-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rcm-editor .rcm-link-card-site,
+.rcm-editor .rcm-link-card-description,
+.rcm-editor .rcm-link-card-loading,
+.rcm-memo .rcm-link-card-site,
+.rcm-memo .rcm-link-card-description,
+.rcm-memo .rcm-link-card-loading {
+  color: var(--rcm-editor-color-muted);
+  font-size: 0.85em;
+}
+.rcm-editor .rcm-link-card-title,
+.rcm-memo .rcm-link-card-title {
+  font-weight: 600;
+}
+.rcm-editor .rcm-link-card-description,
+.rcm-memo .rcm-link-card-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.rcm-editor .rcm-link-card-image,
+.rcm-memo .rcm-link-card-image {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--rcm-editor-radius);
+  object-fit: cover;
+}

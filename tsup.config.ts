@@ -55,6 +55,13 @@ export default defineConfig([
     entry: { vanilla: 'src/vanilla/index.ts' },
     splitting: false,
   },
+  // Memo mode: its own client bundle, so a memo host never loads the Word UI or schema kit.
+  {
+    ...shared,
+    entry: { memo: 'src/memo/index.ts' },
+    splitting: false,
+    banner: { js: '"use client";' },
+  },
   // listgrid adapter: a client component importing `RcmEditor` from
   // `@rchemist/editor/react`, so that subpath stays external (no second RcmEditor copy).
   {

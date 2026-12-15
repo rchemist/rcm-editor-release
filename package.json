@@ -1,6 +1,6 @@
 {
   "name": "@rchemist/editor",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": false,
   "license": "Apache-2.0",
   "description": "tiptap v3 based WYSIWYG editor for React (rchemist).",
@@ -107,6 +107,16 @@
         "default": "./dist/docparser.cjs"
       }
     },
+    "./memo": {
+      "import": {
+        "types": "./dist/memo.d.ts",
+        "default": "./dist/memo.js"
+      },
+      "require": {
+        "types": "./dist/memo.d.cts",
+        "default": "./dist/memo.cjs"
+      }
+    },
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },
@@ -132,6 +142,9 @@
       ],
       "docparser": [
         "./dist/docparser.d.ts"
+      ],
+      "memo": [
+        "./dist/memo.d.ts"
       ]
     }
   },
@@ -146,7 +159,7 @@
   "scripts": {
     "type-check": "tsc --noEmit",
     "build": "npm run clean && npm run gen:print-css && tsup && npm run build:styles",
-    "build:styles": "mkdir -p dist && cat src/styles/tokens.css src/styles/content.css src/styles/editor.css > dist/styles.css",
+    "build:styles": "mkdir -p dist && cat src/styles/tokens.css src/styles/content.css src/styles/editor.css src/styles/linkCard.css src/styles/memo.css > dist/styles.css",
     "gen:print-css": "node scripts/gen-print-css.mjs",
     "clean": "rm -rf dist",
     "lint": "eslint --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' 'tests/**/*.{ts,tsx}' 'apps/*/src/**/*.{ts,tsx}'",

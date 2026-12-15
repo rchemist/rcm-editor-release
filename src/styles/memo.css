@@ -1,0 +1,141 @@
+/* --- memo mode: selection menu and keyboard accessory bar --- */
+.rcm-memo .rcm-selection-menu,
+.rcm-memo .rcm-keyboard-bar {
+  box-sizing: border-box;
+  background: var(--rcm-editor-menu-bg);
+  color: var(--rcm-editor-menu-fg);
+  font-family: var(--rcm-editor-font-family);
+  font-size: var(--rcm-editor-font-size);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rcm-memo .rcm-selection-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rcm-editor-space-1);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--rcm-editor-space-1));
+  padding: var(--rcm-editor-space-1);
+  border: var(--rcm-editor-border-width) solid var(--rcm-editor-menu-border);
+  border-radius: var(--rcm-editor-radius);
+  box-shadow: var(--rcm-editor-menu-shadow);
+}
+.rcm-memo .rcm-selection-row,
+.rcm-memo .rcm-selection-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.rcm-memo .rcm-selection-blocks {
+  border-left: var(--rcm-editor-border-width) solid var(--rcm-editor-menu-border);
+  padding-left: 2px;
+}
+.rcm-memo .rcm-memo-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 var(--rcm-editor-space-1);
+  border: 0;
+  border-radius: var(--rcm-editor-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.rcm-memo .rcm-memo-btn:hover:not(:disabled) {
+  background: var(--rcm-editor-toolbar-hover-bg);
+}
+.rcm-memo .rcm-memo-btn[aria-pressed='true'] {
+  background: var(--rcm-editor-toolbar-pressed-bg);
+}
+.rcm-memo .rcm-memo-btn:focus-visible {
+  outline: 2px solid var(--rcm-editor-color-accent);
+  outline-offset: -2px;
+}
+.rcm-memo .rcm-memo-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rcm-memo .rcm-selection-input {
+  flex: 1;
+  min-width: 14em;
+  min-height: 32px;
+  padding: 0 var(--rcm-editor-space-2);
+  border: var(--rcm-editor-border-width) solid var(--rcm-editor-menu-border);
+  border-radius: var(--rcm-editor-radius);
+  background: var(--rcm-editor-color-bg);
+  color: var(--rcm-editor-color-fg);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.rcm-memo .rcm-selection-input[aria-invalid='true'] {
+  border-color: var(--rcm-editor-color-warning-border);
+}
+.rcm-memo .rcm-selection-error {
+  padding: 0 var(--rcm-editor-space-1);
+  color: var(--rcm-editor-color-warning-fg);
+  background: var(--rcm-editor-color-warning-bg);
+}
+.rcm-memo .rcm-keyboard-bar {
+  z-index: 1000;
+  display: flex;
+  gap: var(--rcm-editor-space-1);
+  overflow-x: auto;
+  padding: var(--rcm-editor-space-1) var(--rcm-editor-space-2);
+  padding-bottom: calc(var(--rcm-editor-space-1) + env(safe-area-inset-bottom, 0px));
+  border-top: var(--rcm-editor-border-width) solid var(--rcm-editor-menu-border);
+}
+/* above the keyboard there is no home indicator to avoid */
+.rcm-memo .rcm-keyboard-bar[data-keyboard='open'] {
+  padding-bottom: var(--rcm-editor-space-1);
+}
+.rcm-memo .rcm-keyboard-bar .rcm-memo-btn {
+  min-width: 44px;
+  min-height: 40px;
+}
+@media (pointer: coarse) {
+  .rcm-memo .rcm-selection-menu .rcm-memo-btn,
+  .rcm-memo .rcm-selection-input {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  /* 16px keeps iOS from zooming into the focused input */
+  .rcm-memo .rcm-selection-input {
+    min-width: 12em;
+    font-size: 16px;
+  }
+}
+
+/* --- memo mode: hints for the empty document and the empty image caption --- */
+.rcm-memo .ProseMirror > .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--rcm-editor-color-muted);
+  pointer-events: none;
+}
+.rcm-memo:not(.rcm-editor--readonly) .rcm-memo-image__caption.is-empty[data-placeholder] {
+  position: relative;
+}
+.rcm-memo:not(.rcm-editor--readonly) .rcm-memo-image__caption.is-empty[data-placeholder]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+}
+
+/* --- memo mode: photos keep their aspect ratio when narrower than their `width` attribute --- */
+.rcm-memo .rcm-memo-image img {
+  max-width: 100%;
+  height: auto;
+}

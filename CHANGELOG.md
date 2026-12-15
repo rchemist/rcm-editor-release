@@ -2,6 +2,22 @@
 
 이 파일은 `@rchemist/editor` 의 공개된 변경 이력을 기록합니다.
 
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- 메모 모드 서브패스 `@rchemist/editor/memo`: 도구 막대 없는 `<MemoEditor />`. 스키마는 문단·소제목(1단계)·인용·코드·평평한 목록·구분선·사진·링크 카드, 꾸밈은 굵게·기울임·밑줄·코드·링크(`http`·`https`·`mailto`)입니다. 스키마 밖 내용은 불러오기·붙여넣기에서 버립니다. Word형 UI·스키마 코드는 이 번들에 들어가지 않습니다. 안내: [docs/memo.md](./docs/memo.md).
+- 선택 메뉴(굵게·기울임·밑줄·링크·블록 바꾸기, 터치 기기에서는 선택 영역 아래)와 화면 자판 위 단추 줄(`visualViewport` 추적, 단추 주입 가능).
+- 사진 노드 `image`(메모): 설명 글을 노드의 인라인 내용으로 담고, 호스트 자원 ID `src`를 `resolveAsset`으로만 풀어 보입니다. `insertImage`, `replaceImageSrc`(임시 ID → 올린 자원) 명령.
+- 링크 카드 노드 `linkCard`: 빈 줄에 붙여 넣은 주소를 카드로 넣고 `fetchLinkCard`로 채웁니다. 글을 고른 채 붙여 넣은 주소는 링크가 됩니다. `insertLinkCard`·`updateLinkCard`·`linkCardToLink`.
+- 코어(`.`)에 `createMemoExtensions`, `sanitizeMemoContent`, `MemoImage`, `LinkCard`, `ReplaceImageSrc` 내보내기.
+- 업로드: 결과에 `width`·`height`·`alt`를 담을 수 있고(스키마에 그 속성이 있으면 이미지에 기록), 자리 표시에 고른 사진 미리보기를 보이며(`upload.preview`, 기본 켬), `storage.upload.pendingCount()`와 `onPendingChange`, 실패 시 자리 표시를 바로 지우는 `upload.onFailure: 'remove'`를 추가했습니다.
+
+### Changed
+
+- 한 번에 고르거나 붙여 넣은 여러 파일이 끝난 순서가 아니라 고른 순서대로 문서에 들어갑니다.
+- 업로드 중 자리 표시에 사진 미리보기가 보입니다(`features.upload.preview: false`로 이전 모양).
+
 ## [0.1.2] - 2026-10-30
 
 ### Fixed

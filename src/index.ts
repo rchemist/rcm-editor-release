@@ -184,3 +184,26 @@ export type {
   UploadResize,
 } from './upload/types';
 export { refreshAssets } from './extensions/image';
+
+export { LinkCard, isAllowedLinkUrl } from './extensions/linkCard';
+export type {
+  FetchLinkCard,
+  LinkCardAttributes,
+  LinkCardLabels,
+  LinkCardMeta,
+  LinkCardOptions,
+  LinkCardStorage,
+} from './extensions/linkCard';
+export {
+  MEMO_STARTER_KIT,
+  MemoListItem,
+  MemoPaste,
+  createMemoExtensions,
+  isMemoLinkUrl,
+  sanitizeMemoContent,
+} from './memo/kit';
+export type { CreateMemoExtensionsOptions } from './memo/kit';
+export { MemoImage, isHostImageSrc } from './extensions/memoImage';
+export type { MemoImageAttrs, MemoImageOptions } from './extensions/memoImage';
+export { ReplaceImageSrc } from './extensions/replaceImageSrc';
+export type { ReplaceImageSrcAttrs } from './extensions/replaceImageSrc';

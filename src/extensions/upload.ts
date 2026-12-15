@@ -4,7 +4,7 @@ import { Extension } from '@tiptap/core';
 import type { Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Node as PMNode, NodeType } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { base64Uploader } from '../upload/uploaders';
 import { normalizeUploadResult } from '../upload/uploaders';
@@ -32,6 +32,8 @@ export interface UploadHandlers {
   /** Uploader of non-image files; without it such files are ignored. */
   uploadFile?: RcmUploader | null;
   onUploadError?: UploadErrorHandler | null;
+  /** Called whenever `editor.storage.upload.pendingCount()` changes. */
+  onPendingChange?: ((count: number) => void) | null;
   labels?: Partial<UploadLabels>;
 }
 
@@ -41,6 +43,13 @@ export interface UploadOptions extends UploadHandlers {
    * passes a getter so the latest props are always used.
    */
   handlers: (() => UploadHandlers) | null;
+  /** Show the picked image (an object URL) inside its placeholder. Default `true`. */
+  preview: boolean;
+  /**
+   * After a failed upload: `'keep'` (default) leaves an error placeholder with retry / dismiss,
+   * `'remove'` drops the placeholder right after `onUploadError`.
+   */
+  onFailure: 'keep' | 'remove';
 }
 
 export interface UploadFilesOptions {
@@ -79,11 +88,16 @@ interface Entry {
   error: RcmUploadError | null;
   controller: AbortController;
   el: HTMLElement | null;
+  /** Object URL of the preview image; revoked when the entry is discarded. */
+  previewUrl: string | null;
+  /** Placeholder was moved in front of a later file's result (see `complete`). */
+  before: boolean;
 }
 
 type Action =
   | { type: 'add'; id: number; pos: number }
   | { type: 'refresh'; id: number }
+  | { type: 'move'; id: number; pos: number }
   | { type: 'remove'; id: number };
 
 export interface UploadStorage {
@@ -92,10 +106,16 @@ export interface UploadStorage {
   pending: Set<Promise<void>>;
   /** Resolves when every started upload has finished (success, failure or dismissal). */
   whenSettled: () => Promise<void>;
+  /** Placeholders still shown: uploading and failed ones. */
+  pendingCount: () => number;
+  /** The count last reported to `onPendingChange`. */
+  reportedCount: number;
   /** Shared by the command and the plugin (set in `addCommands`). */
   api: {
     widget: (entry: Entry) => HTMLElement;
     handlers: () => Required<UploadHandlers>;
+    /** Reports a changed pending count to `onPendingChange`. */
+    notify: () => void;
   } | null;
 }
 
@@ -148,6 +168,25 @@ function insertResult(tr: Transaction, pos: number, node: PMNode): void {
   tr.replaceWith(pos, pos, node);
 }
 
+/** Forgets the entry and frees its preview URL. */
+function discard(storage: UploadStorage, entry: Entry): void {
+  if (storage.entries.get(entry.id) === entry) storage.entries.delete(entry.id);
+  if (entry.previewUrl !== null) {
+    URL.revokeObjectURL?.(entry.previewUrl);
+    entry.previewUrl = null;
+  }
+}
+
+/** Image attributes of the result that the schema's image node declares. */
+function imageAttrs(type: NodeType, result: RcmUploadResult): Record<string, unknown> {
+  const attrs: Record<string, unknown> = { src: result.src };
+  for (const key of ['width', 'height', 'alt'] as const) {
+    if (result[key] !== undefined && type.spec.attrs && key in type.spec.attrs)
+      attrs[key] = result[key];
+  }
+  return attrs;
+}
+
 function button(
   className: string,
   testId: string,
@@ -173,7 +212,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
   name: 'upload',
 
   addOptions() {
-    return { handlers: null };
+    return { handlers: null, preview: true, onFailure: 'keep' };
   },
 
   addStorage() {
@@ -182,6 +221,8 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       nextId: 1,
       pending: new Set(),
       api: null,
+      reportedCount: 0,
+      pendingCount: () => storage.entries.size,
       whenSettled: async () => {
         while (storage.pending.size > 0) await Promise.all([...storage.pending]);
       },
@@ -190,8 +231,11 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
   },
 
   onDestroy() {
-    for (const entry of this.storage.entries.values()) entry.controller.abort();
-    this.storage.entries.clear();
+    for (const entry of [...this.storage.entries.values()]) {
+      entry.controller.abort();
+      discard(this.storage, entry);
+    }
+    this.storage.api?.notify();
   },
 
   addCommands() {
@@ -206,6 +250,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
         uploadImage: pick('uploadImage') ?? null,
         uploadFile: pick('uploadFile') ?? null,
         onUploadError: pick('onUploadError') ?? null,
+        onPendingChange: pick('onPendingChange') ?? null,
         labels: { ...DEFAULT_UPLOAD_LABELS, ...getOptions().labels, ...live.labels },
       };
     };
@@ -218,30 +263,45 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       editor.view.dispatch(editor.state.tr.setMeta(UPLOAD_PLUGIN_KEY, actions));
     };
 
+    const notify = () => {
+      const count = storage.entries.size;
+      if (count === storage.reportedCount) return;
+      storage.reportedCount = count;
+      try {
+        current().onPendingChange?.(count);
+      } catch {
+        // A throwing consumer callback must not break the pipeline.
+      }
+    };
+
     const removeEntry = (editor: Editor, entry: Entry) => {
       if (storage.entries.get(entry.id) !== entry) return;
-      storage.entries.delete(entry.id);
+      discard(storage, entry);
       entry.controller.abort();
       dispatchActions(editor, [{ type: 'remove', id: entry.id }]);
+      notify();
     };
 
     const fail = (editor: Editor, entry: Entry, error: RcmUploadError) => {
       if (storage.entries.get(entry.id) !== entry || editor.isDestroyed) return;
       entry.status = 'error';
       entry.error = error;
-      dispatchActions(editor, [{ type: 'refresh', id: entry.id }]);
+      const remove = getOptions().onFailure === 'remove';
+      if (!remove) dispatchActions(editor, [{ type: 'refresh', id: entry.id }]);
       try {
         current().onUploadError?.(error, entry.file);
       } catch {
         // A throwing consumer callback must not break the pipeline.
       }
+      if (remove) removeEntry(editor, entry);
     };
 
     const complete = (editor: Editor, entry: Entry, result: RcmUploadResult) => {
       const pos = findPos(editor.state, entry.id);
       if (pos === null) {
         // The placeholder's surroundings were deleted (document replaced): nothing to insert.
-        storage.entries.delete(entry.id);
+        discard(storage, entry);
+        notify();
         return;
       }
       const { schema } = editor;
@@ -251,7 +311,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
           fail(editor, entry, new RcmUploadError('other', 'The image node is not available'));
           return;
         }
-        node = schema.nodes.image.create({ src: result.src });
+        node = schema.nodes.image.create(imageAttrs(schema.nodes.image, result));
       } else {
         if (!schema.marks.link) {
           fail(editor, entry, new RcmUploadError('other', 'The link mark is not available'));
@@ -262,23 +322,47 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
         ]);
       }
       const before = editor.state.doc;
+      // Placeholders sharing this anchor are ordered by id (= file order). Keep it that way:
+      // earlier files stay in front of the inserted result, later ones go behind it.
+      const siblings = [...storage.entries.values()].filter(
+        (other) => other !== entry && findPos(editor.state, other.id) === pos,
+      );
       editor
         .chain()
         .command(({ tr }) => {
+          const first = tr.steps.length;
           insertResult(tr, pos, node);
+          if (tr.steps.length === first) return true; // nothing fitted: keep the placeholder
+          const mapping = tr.mapping.slice(first);
+          let from = Infinity;
+          let to = -Infinity;
+          mapping.maps.forEach((map) =>
+            map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+              from = Math.min(from, newFrom);
+              to = Math.max(to, newTo);
+            }),
+          );
+          const mapped = mapping.map(pos, 1);
+          const actions: Action[] = [{ type: 'remove', id: entry.id }];
+          for (const other of siblings) {
+            other.before = other.id < entry.id;
+            const target = other.before ? Math.min(mapped, from) : Math.max(mapped, to);
+            actions.push({ type: 'move', id: other.id, pos: target });
+          }
+          tr.setMeta(UPLOAD_PLUGIN_KEY, actions);
           return true;
         })
-        .setMeta(UPLOAD_PLUGIN_KEY, [{ type: 'remove', id: entry.id } satisfies Action])
         .run();
       if (editor.state.doc.eq(before)) {
         // Refused (read-only lock, schema): keep the document, show the failure.
         fail(editor, entry, new RcmUploadError('other', 'The result could not be inserted'));
         return;
       }
-      storage.entries.delete(entry.id);
+      discard(storage, entry);
       // A filtered transaction would have kept the decoration; make sure it is gone.
       if (findPos(editor.state, entry.id) !== null)
         dispatchActions(editor, [{ type: 'remove', id: entry.id }]);
+      notify();
     };
 
     const run = (editor: Editor, entry: Entry) => {
@@ -334,6 +418,26 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       const name = document.createElement('span');
       name.className = 'rcm-upload-name';
       name.textContent = entry.file.name;
+      // The picked image itself, when it can be shown; the progress bar is laid over it.
+      let thumb: HTMLElement | null = null;
+      if (
+        getOptions().preview &&
+        entry.kind === 'image' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        entry.previewUrl ??= URL.createObjectURL(entry.file);
+        const img = document.createElement('img');
+        img.className = 'rcm-upload-preview';
+        img.setAttribute('data-testid', 'rcm-upload-preview');
+        img.alt = '';
+        img.draggable = false;
+        img.src = entry.previewUrl;
+        thumb = document.createElement('span');
+        thumb.className = 'rcm-upload-thumb';
+        thumb.append(img);
+        root.classList.add('rcm-upload-widget--preview');
+        root.append(thumb);
+      }
       if (entry.status === 'uploading') {
         root.classList.add('rcm-upload-widget--busy');
         root.setAttribute('data-testid', 'rcm-upload-placeholder');
@@ -347,7 +451,8 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
         bar.className = 'rcm-upload-bar';
         bar.style.width = `${Math.round(entry.progress * 100)}%`;
         track.append(bar);
-        root.append(name, track);
+        root.append(name);
+        (thumb ?? root).append(track);
       } else {
         root.classList.add('rcm-upload-widget--error');
         root.setAttribute('data-testid', 'rcm-upload-error');
@@ -373,7 +478,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       return root;
     };
 
-    storage.api = { widget, handlers: current };
+    storage.api = { widget, handlers: current, notify };
     const editorRef = this.editor;
 
     return {
@@ -401,6 +506,8 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
               error: null,
               controller: new AbortController(),
               el: null,
+              previewUrl: null,
+              before: false,
             };
             storage.entries.set(entry.id, entry);
             actions.push({ type: 'add', id: entry.id, pos: at });
@@ -427,6 +534,9 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       Decoration.widget(pos, () => storage.api!.widget(entry), {
         id: entry.id,
         key: `rcm-upload:${entry.id}:${entry.status}`,
+        // Orders placeholders at one anchor by file; a negative side also keeps a moved-ahead
+        // placeholder alive when the result behind it is deleted.
+        side: entry.before ? entry.id - 1e9 : entry.id,
         stopEvent: () => true,
         ignoreSelection: true,
       });
@@ -451,7 +561,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
               } else if (entry && action.type === 'add') {
                 next = next.add(newState.doc, [deco(entry, action.pos)]);
               } else if (entry && existing.length > 0) {
-                const at = existing[0]!.from;
+                const at = action.type === 'move' ? action.pos : existing[0]!.from;
                 next = next.remove(existing).add(newState.doc, [deco(entry, at)]);
               }
             }
@@ -461,13 +571,14 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
         view: () => ({
           update(view) {
             // Placeholders whose position was deleted with the content around them are cancelled.
-            if (storage.entries.size === 0) return;
             for (const entry of [...storage.entries.values()]) {
               if (findPos(view.state, entry.id) === null) {
-                storage.entries.delete(entry.id);
+                discard(storage, entry);
                 entry.controller.abort();
               }
             }
+            // Also reports added placeholders, once their transaction is applied.
+            storage.api?.notify();
           },
         }),
         props: {

@@ -13,6 +13,13 @@ export interface RcmUploadResult {
   src: string;
   /** Link text for non-image files (default: the file name). */
   name?: string;
+  /**
+   * Image size in px and alternative text, written to the inserted image when the schema's image
+   * node declares those attributes.
+   */
+  width?: number;
+  height?: number;
+  alt?: string;
 }
 
 /** An uploader may resolve to a bare `src` string or a full result. */

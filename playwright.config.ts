@@ -20,5 +20,11 @@ export default defineConfig({
         viewport: { width: 1600, height: 900 },
       },
     },
+    {
+      // Memo mode on a phone (touch, coarse pointer); only the memo specs run here.
+      name: 'webkit-mobile',
+      testMatch: 'memo*.spec.ts',
+      use: { ...devices['iPhone 15'] },
+    },
   ],
 });

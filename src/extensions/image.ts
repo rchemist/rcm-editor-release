@@ -205,7 +205,8 @@ export function refreshAssets(resolver: ResolveAsset | null | undefined): void {
   for (const listener of [...(assetListeners.get(resolver) ?? [])]) listener();
 }
 
-function subscribeAssets(resolver: ResolveAsset | null, listener: () => void): () => void {
+/** @internal Shared with the memo image view. */
+export function subscribeAssets(resolver: ResolveAsset | null, listener: () => void): () => void {
   if (!resolver) return () => {};
   let set = assetListeners.get(resolver);
   if (!set) assetListeners.set(resolver, (set = new Set()));
@@ -229,15 +230,21 @@ function subscribeAssets(resolver: ResolveAsset | null, listener: () => void): (
   };
 }
 
-type AssetState = 'none' | 'pending' | 'resolved' | 'missing';
+export type AssetState = 'none' | 'pending' | 'resolved' | 'missing';
 
-/** Resolves `src` for display; calls `apply` once with the URL to show and the resolution state. */
-function createSourceResolver(getResolver: () => ResolveAsset | null) {
+/**
+ * @internal Resolves `src` for display; calls `apply` once with the URL to show and the
+ * resolution state. `isResolvable` picks the srcs handed to the resolver (default `asset:`).
+ */
+export function createSourceResolver(
+  getResolver: () => ResolveAsset | null,
+  isResolvable: (src: unknown) => src is string = isAssetSrc,
+) {
   let token = 0;
   return (src: unknown, apply: (url: string | null, state: AssetState) => void) => {
     const current = ++token;
     const resolver = getResolver();
-    if (!isAssetSrc(src)) {
+    if (!isResolvable(src)) {
       apply(typeof src === 'string' && src !== '' ? src : null, 'none');
       return;
     }

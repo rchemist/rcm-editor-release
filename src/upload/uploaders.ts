@@ -59,7 +59,7 @@ export interface HttpUploaderOptions extends UploadPolicy {
   getHeaders?: (file: File) => Record<string, string> | Promise<Record<string, string>>;
   withCredentials?: boolean;
   /**
-   * Maps the response to a `src` (URL or `asset:` reference) or `{ src, name? }`. `body` is the
+   * Maps the response to a `src` (URL or `asset:` reference) or an `RcmUploadResult`. `body` is the
    * parsed JSON when the response is JSON, else the response text. Default: JSON `url` or `src`.
    */
   mapResponse?: (
@@ -91,11 +91,18 @@ function defaultMapResponse(body: unknown): string {
 function normalizeResult(value: unknown): RcmUploadResult {
   if (typeof value === 'string' && value !== '') return { src: value };
   if (value && typeof value === 'object') {
-    const record = value as { src?: unknown; name?: unknown };
-    if (typeof record.src === 'string' && record.src !== '')
-      return typeof record.name === 'string'
-        ? { src: record.src, name: record.name }
-        : { src: record.src };
+    const record = value as Partial<Record<keyof RcmUploadResult, unknown>>;
+    if (typeof record.src === 'string' && record.src !== '') {
+      const result: RcmUploadResult = { src: record.src };
+      if (typeof record.name === 'string') result.name = record.name;
+      if (typeof record.alt === 'string') result.alt = record.alt;
+      for (const key of ['width', 'height'] as const) {
+        const size = record[key];
+        if (typeof size === 'number' && Number.isFinite(size) && Math.round(size) > 0)
+          result[key] = Math.round(size);
+      }
+      return result;
+    }
   }
   throw new RcmUploadError('other', 'The uploader returned no src');
 }
