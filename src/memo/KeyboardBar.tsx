@@ -6,6 +6,8 @@ import type {} from '../extensions/upload';
 import type { MemoLabels } from './labels';
 import { MEMO_ICONS } from './icons';
 import { isCoarsePointer, useEditorFocus } from './SelectionMenu';
+import { FileChooser, chooseFiles, openLinkEditor } from './barHost';
+import type { OnFiles } from './barHost';
 
 export interface MemoBarItem {
   id: string;
@@ -16,15 +18,60 @@ export interface MemoBarItem {
   isDisabled?(editor: Editor): boolean;
 }
 
-type OnFiles = (files: File[]) => void;
-
-/** The file chooser of the mounted bar, per editor (used by the photo item). */
-const choosers = new WeakMap<Editor, (onFiles: OnFiles) => void>();
-
 const has = (editor: Editor, command: string) => command in editor.commands;
+
+function mark(
+  name: 'bold' | 'italic' | 'underline',
+  command: 'toggleBold' | 'toggleItalic' | 'toggleUnderline',
+  labels: MemoLabels,
+): MemoBarItem {
+  return {
+    id: name,
+    label: labels[name],
+    icon: MEMO_ICONS[name],
+    run: (editor) => void editor.chain().focus()[command]().run(),
+    isActive: (editor) => editor.isActive(name),
+    isDisabled: (editor) => !has(editor, command) || !editor.can()[command](),
+  };
+}
 
 /** Builders of the built-in bar items. */
 export const memoBarItems = {
+  bold: (labels: MemoLabels): MemoBarItem => mark('bold', 'toggleBold', labels),
+  italic: (labels: MemoLabels): MemoBarItem => mark('italic', 'toggleItalic', labels),
+  underline: (labels: MemoLabels): MemoBarItem => mark('underline', 'toggleUnderline', labels),
+  /** Opens the link row of the toolbar (`toolbar` prop); it does nothing without one. */
+  link(labels: MemoLabels): MemoBarItem {
+    return {
+      id: 'link',
+      label: labels.link,
+      icon: MEMO_ICONS.link,
+      run: openLinkEditor,
+      isActive: (editor) => editor.isActive('link'),
+      isDisabled: (editor) =>
+        !has(editor, 'setLink') || !editor.can().setLink({ href: 'https://example.com' }),
+    };
+  },
+  codeBlock(labels: MemoLabels): MemoBarItem {
+    return {
+      id: 'codeBlock',
+      label: labels.codeBlock,
+      icon: MEMO_ICONS.codeBlock,
+      run: (editor) => void editor.chain().focus().toggleCodeBlock().run(),
+      isActive: (editor) => editor.isActive('codeBlock'),
+      isDisabled: (editor) => !has(editor, 'toggleCodeBlock') || !editor.can().toggleCodeBlock(),
+    };
+  },
+  divider(labels: MemoLabels): MemoBarItem {
+    return {
+      id: 'divider',
+      label: labels.divider,
+      icon: MEMO_ICONS.divider,
+      run: (editor) => void editor.chain().focus().setHorizontalRule().run(),
+      isDisabled: (editor) =>
+        !has(editor, 'setHorizontalRule') || !editor.can().setHorizontalRule(),
+    };
+  },
   /**
    * Opens the image file chooser of the bar. Picked files go to `onPick`, or to the upload
    * pipeline (`uploadFiles`) when the editor has it.
@@ -36,7 +83,7 @@ export const memoBarItems = {
       label: labels.photo,
       icon: MEMO_ICONS.photo,
       run: (editor) =>
-        choosers.get(editor)?.((files) => {
+        chooseFiles(editor, (files) => {
           if (onPick) onPick(files);
           else if (has(editor, 'uploadFiles')) editor.chain().focus().uploadFiles(files).run();
         }),
@@ -114,9 +161,6 @@ export function KeyboardBar({ editor, labels, items, mode = 'auto' }: KeyboardBa
   const { focused, focusProps } = useEditorFocus(editor, rootRef);
   const [coarse, setCoarse] = useState(isCoarsePointer);
   const [bottom, setBottom] = useState(keyboardInset);
-  const input = useRef<HTMLInputElement>(null);
-  const onFiles = useRef<OnFiles | null>(null);
-
   useEffect(() => {
     const query = window.matchMedia?.('(pointer: coarse)');
     const update = () => setCoarse(isCoarsePointer());
@@ -138,17 +182,6 @@ export function KeyboardBar({ editor, labels, items, mode = 'auto' }: KeyboardBa
       window.removeEventListener('resize', update);
     };
   }, []);
-
-  useEffect(() => {
-    const choose = (next: OnFiles) => {
-      onFiles.current = next;
-      input.current?.click();
-    };
-    choosers.set(editor, choose);
-    return () => {
-      if (choosers.get(editor) === choose) choosers.delete(editor);
-    };
-  }, [editor]);
 
   const visible = focused && editor.isEditable && (mode === 'always' || coarse);
 
@@ -186,22 +219,7 @@ export function KeyboardBar({ editor, labels, items, mode = 'auto' }: KeyboardBa
         </div>
       )}
       {/* Outside the bar: opening the chooser may blur the editor and hide the bar. */}
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        multiple
-        hidden
-        tabIndex={-1}
-        aria-hidden="true"
-        data-testid="rcm-bar-file-input"
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? []);
-          // Allow choosing the same file again.
-          event.target.value = '';
-          if (files.length > 0) onFiles.current?.(files);
-        }}
-      />
+      <FileChooser editor={editor} testId="rcm-bar-file-input" />
     </>
   );
 }

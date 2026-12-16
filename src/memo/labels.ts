@@ -25,6 +25,10 @@ export interface MemoLabels {
   quote: string;
   bulletList: string;
   orderedList: string;
+  codeBlock: string;
+  divider: string;
+  /** Accessible name of the inline toolbar. */
+  toolbar: string;
   /** Accessible name of the keyboard accessory bar. */
   keyboardBar: string;
   photo: string;
@@ -54,6 +58,9 @@ export const DEFAULT_MEMO_LABELS: Readonly<MemoLabels> = {
   quote: '인용',
   bulletList: '글머리 목록',
   orderedList: '번호 목록',
+  codeBlock: '코드 블록',
+  divider: '구분선',
+  toolbar: '서식 도구 모음',
   keyboardBar: '입력 도구 모음',
   photo: '사진',
   captionPlaceholder: '설명 입력',

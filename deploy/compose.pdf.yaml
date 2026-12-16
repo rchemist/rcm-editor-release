@@ -4,12 +4,11 @@
 #   CI_RUN_ID=<unique> GOTENBERG_PORT=3000 docker compose -f deploy/compose.pdf.yaml -p pdf-<unique> up -d
 #   scripts/pdf-check.sh 이 과정을 자동화한다(고유 프로젝트명, trap 정리).
 #
-# 핀: gotenberg/gotenberg:8.37.0 (MIT). floating 태그(:8, :latest) 금지.
-# 다이제스트(manifest list, 2026-10-30 조회):
-#   sha256:f29984bd1e226bf1b93ba90af06000afa8b315853e99d27b9aaa41b93f15c769
+# 핀: gotenberg/gotenberg:9.14.0 (MIT), manifest list 다이제스트까지 고정(2026-12-15 조회).
+# floating 태그(:9, :latest) 금지.
 services:
   gotenberg:
-    image: gotenberg/gotenberg:8.37.0
+    image: gotenberg/gotenberg:9.14.0@sha256:8edd96f0388e01c5f6b1ea84fe53d5f98abcd68a444030260004551f84433cf9
     command:
       - gotenberg
       # 요청 제한: 전체 요청 처리 상한. 변환이 이 안에 끝나지 않으면 503.

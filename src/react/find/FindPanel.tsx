@@ -129,12 +129,27 @@ export function FindPanel({ editor, labels, readonly = false, onClose }: FindPan
     onClose();
   };
 
+  // The count already shows the highlighted result as current, so next/previous step
+  // away from it. tiptap >= 3.35 would first land on a highlighted result that was never
+  // selected; marking it visited (meta only, no selection or history change) keeps the step.
+  const goTo = (direction: 1 | -1) => {
+    const s = FindAndReplacePluginKey.getState(editor.state);
+    if (s && s.currentIndex !== null && s.currentResultVisited === false) {
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta(FindAndReplacePluginKey, { currentIndex: s.currentIndex })
+          .setMeta('addToHistory', false),
+      );
+    }
+    if (direction === 1) editor.commands.goToNextResult();
+    else editor.commands.goToPreviousResult();
+  };
+
   // Enter jumps to the next result, Shift+Enter to the previous one.
   const onFindKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || total === 0) return;
     event.preventDefault();
-    if (event.shiftKey) editor.commands.goToPreviousResult();
-    else editor.commands.goToNextResult();
+    goTo(event.shiftKey ? -1 : 1);
   };
 
   const countText = labels.findCount
@@ -178,7 +193,7 @@ export function FindPanel({ editor, labels, readonly = false, onClose }: FindPan
           testId="rcm-find-prev"
           label={labels.findPrev}
           disabled={total === 0}
-          onClick={() => editor.commands.goToPreviousResult()}
+          onClick={() => goTo(-1)}
         >
           {PREV_ICON}
         </PanelButton>
@@ -186,7 +201,7 @@ export function FindPanel({ editor, labels, readonly = false, onClose }: FindPan
           testId="rcm-find-next"
           label={labels.findNext}
           disabled={total === 0}
-          onClick={() => editor.commands.goToNextResult()}
+          onClick={() => goTo(1)}
         >
           {NEXT_ICON}
         </PanelButton>

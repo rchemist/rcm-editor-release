@@ -71,17 +71,11 @@ describe('round-trip gate: every docparser fixture', () => {
       expect(result.unsupported).toEqual([]);
     });
 
-    it(
-      `${name}: JSON → HTML → JSON lossless`,
-      () => {
-        const result = diagnoseRoundtrip(doc, extensions, { via: 'html' });
-        expect(result.diffs, formatRoundtripDiffs(result.diffs)).toEqual([]);
-        expect(result.unsupported).toEqual([]);
-      },
-      // ~600-block fixtures: CPU-bound HTML load (policy + preservation) on the 2-vCPU CI
-      // runner exceeds the 5 s default; the load-time budget itself is measured separately.
-      name.includes('large') ? 20_000 : undefined,
-    );
+    it(`${name}: JSON → HTML → JSON lossless`, () => {
+      const result = diagnoseRoundtrip(doc, extensions, { via: 'html' });
+      expect(result.diffs, formatRoundtripDiffs(result.diffs)).toEqual([]);
+      expect(result.unsupported).toEqual([]);
+    });
 
     it(`${name}: setContent into a live editor is lossless (tables not normalised on load)`, () => {
       const editor = makeEditor('<p></p>');
@@ -192,8 +186,7 @@ describe('round-trip gate: every docparser fixture', () => {
       `[measure] large.json (${LARGE.doc.content?.length} blocks): setContent ${(t1 - t0).toFixed(1)} ms, getHTML ${(t2 - t1).toFixed(1)} ms (${html.length} chars), setContent(html) ${(t3 - t2).toFixed(1)} ms, getJSON+stringify ${(performance.now() - t3).toFixed(1)} ms (${json.length} chars)`,
     );
     expect(html.length).toBeGreaterThan(0);
-    // Recorded, not a threshold: same large-fixture budget as the gate above (CI runs ~4x slower).
-  }, 20_000);
+  });
 });
 
 describe('HTML output fidelity', () => {

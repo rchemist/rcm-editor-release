@@ -1,6 +1,6 @@
 # 메모 모드 (`@rchemist/editor/memo`)
 
-도구 막대 없이 바로 쓰는 메모형 편집기입니다. 줄 처음의 Markdown 기호로 블록을 바꾸고, 글을 고르면 서식 메뉴가 뜨며, 휴대폰에서는 자판 위에 단추 줄이 붙습니다. 사진(설명 글 포함)과 링크 카드를 넣을 수 있고, 결과는 작은 고정 스키마의 tiptap JSON입니다.
+바로 쓰는 메모형 편집기입니다(본문 위 [도구 막대](#도구-막대)는 선택 기능). 줄 처음의 Markdown 기호로 블록을 바꾸고, 글을 고르면 서식 메뉴가 뜨며, 휴대폰에서는 자판 위에 단추 줄이 붙습니다. 사진(설명 글 포함)과 링크 카드를 넣을 수 있고, 결과는 작은 고정 스키마의 tiptap JSON입니다.
 
 Word형 `RcmEditor`(`./react`)와는 별도 서브패스입니다. 메모 모드만 쓰는 앱의 번들에는 표·글꼴·찾기·HTML 소스 모드·인쇄 코드가 들어가지 않습니다.
 
@@ -77,8 +77,46 @@ const labels = resolveMemoLabels();
 - 글이 골라져 있는지는 루트 요소의 `data-selection="1|0"`과 `onSelectionChange({ empty })`로 알 수 있습니다.
 - 라벨은 `labels`(부분 지정, 나머지는 한국어 기본값)로 바꿉니다. 스타일은 `.rcm-memo` 아래 CSS 변수(`styles.css`의 토큰)로 바꿉니다.
 
+## 도구 막대
+
+본문 위에 일반 흐름으로 놓이며, 편집 중이 아니어도 보입니다. 기본은 꺼짐입니다.
+
+```tsx
+<MemoEditor toolbar="auto" toolbarSticky />
+```
+
+| prop | 값 | 설명 |
+| -- | -- | -- |
+| `toolbar` | `false`(기본) · `'auto'` · `'always'` | `'auto'`는 정밀 포인터(`pointer: fine`)에서만 보이고, 터치 기기는 자판 단추 줄을 그대로 씁니다. `readonly`면 숨깁니다. |
+| `toolbarItems` | `readonly MemoBarItem[]` | 기본값 `defaultMemoToolbarItems(labels)`: 굵게·기울임·밑줄·링크·제목·인용·글머리 목록·번호 목록·코드 블록·구분선·사진 |
+| `toolbarSticky` | `boolean` | 긴 글에서 스크롤 컨테이너 위쪽에 붙입니다. 고정 헤더가 있으면 CSS 변수 `--rcm-memo-toolbar-top`으로 위치를 내립니다. 조상 요소의 `overflow` 설정에 따라 붙지 않을 수 있습니다(CSS `position: sticky`). |
+
+- 링크 단추는 선택 메뉴와 같은 입력 줄(추가·수정·제거)을 막대 아래에 엽니다. 고른 글이 없으면 입력한 주소가 그대로 링크 글자가 됩니다.
+- 키보드: 막대는 `role="toolbar"`이고 Tab 한 번으로 들어가며 ←·→·Home·End로 단추를 옮깁니다. 켜고 끄는 단추는 `aria-pressed`를 가집니다. Escape는 링크 줄을 닫고 본문으로 돌아갑니다.
+- `memoBarItems`의 `bold`, `italic`, `underline`, `link`, `heading`, `quote`, `bulletList`, `orderedList`, `codeBlock`, `divider`, `photo`와 직접 만든 `MemoBarItem`으로 구성합니다. 같은 항목을 `keyboardBarItems`에도 넣을 수 있습니다(자판 단추 줄의 기본 구성은 그대로이며, `link`는 도구 막대가 있어야 동작합니다).
+
+```tsx
+const labels = resolveMemoLabels();
+<MemoEditor
+  keyboardBarItems={[
+    ...defaultMemoBarItems(labels),
+    memoBarItems.codeBlock(labels),
+    memoBarItems.divider(labels),
+  ]}
+/>;
+```
+
+| 클래스 | 대상 |
+| -- | -- |
+| `.rcm-memo-toolbar` | 도구 막대 전체(`--sticky`: `toolbarSticky`) |
+| `.rcm-memo-toolbar__items` | 단추 줄(`role="toolbar"`) |
+| `.rcm-memo-btn` | 단추(눌림: `[aria-pressed='true']`) |
+| `.rcm-selection-row`, `.rcm-selection-input`, `.rcm-selection-error` | 링크 줄·주소 입력·오류 |
+
+색·간격은 `.rcm-memo`의 `--rcm-editor-*` 변수를 따릅니다.
+
 ## 환경
 
 - `./memo`와 `.`은 모듈을 불러올 때 `window`·`document`를 건드리지 않습니다. Next.js 서버 렌더와 Expo DOM 컴포넌트(`'use dom'`)에서 그대로 import할 수 있고, 편집기는 마운트 뒤 클라이언트에서 만들어집니다(`immediatelyRender` 기본 `false`).
-- tiptap 공식 패키지는 모두 **같은 패치 버전**이어야 합니다. 예: 앱이 `@tiptap/*@3.35.1`을 고정하고 있으면 이 패키지의 확장 의존성은 최신 패치(3.35.2)로 깔려 peer 경고가 납니다. 앱의 tiptap 패키지를 모두 최신 패치로 맞추세요([tiptap 버전 맞추기](./tiptap-versions.md)).
+- tiptap 공식 패키지는 모두 **같은 패치 버전**이어야 합니다. 이 패키지는 peer와 확장 의존성을 정확한 한 버전(`TIPTAP_VERSION`, 현재 `3.35.2`)으로 고정하므로, 앱의 `@tiptap/*`도 모두 그 버전으로 고정하세요([tiptap 버전 맞추기](./tiptap-versions.md)).
 - React 없이 쓰려면 `.`의 `createMemoExtensions(options)`와 `sanitizeMemoContent(json, schema)`를 `@tiptap/core` `Editor`에 넘깁니다.

@@ -40,5 +40,7 @@ export const MEMO_ICONS = {
   orderedList: svg(
     'M10 6h10M10 12h10M10 18h10M4 5.5l1-.8V9M3.5 13.5c0-1.2 2.5-1.2 2.5 0s-2.5 1.8-2.5 3h2.5',
   ),
+  codeBlock: svg('M8 7l-5 5 5 5M16 7l5 5-5 5'),
+  divider: svg('M4 12h16M8 6h8M8 18h8'),
   photo: svg('M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01'),
 };

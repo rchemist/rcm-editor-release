@@ -12,7 +12,7 @@ npm i @rchemist/editor
 
 필수 peer 의존성입니다(npm 7 이상은 설치 때 자동으로 함께 설치합니다).
 
-- `@tiptap/core`, `@tiptap/pm`, `@tiptap/react` `^3.32.1`
+- `@tiptap/core`, `@tiptap/pm`, `@tiptap/react` `3.35.2`(정확한 버전, 앱의 `@tiptap/*`도 같은 버전으로 고정)
 - `react`, `react-dom` `>=18`
 
 선택 peer인 `@rchemist/listgrid`(>=0.5.0)는 listgrid 어댑터를 쓸 때만 필요합니다.

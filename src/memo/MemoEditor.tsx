@@ -14,6 +14,7 @@ import { SelectionMenu } from './SelectionMenu';
 import type { SelectionMenuItem } from './SelectionMenu';
 import { KeyboardBar, defaultMemoBarItems } from './KeyboardBar';
 import type { MemoBarItem } from './KeyboardBar';
+import { MemoToolbar } from './Toolbar';
 
 export type MemoEditorContent = string | JSONContent;
 
@@ -55,6 +56,15 @@ export interface MemoEditorProps {
   keyboardBar?: 'auto' | 'always' | false;
   /** Keyboard bar buttons (default: photo, heading, quote, bullet list). */
   keyboardBarItems?: readonly MemoBarItem[];
+  /**
+   * Inline toolbar above the editing area (default `false`). `'auto'`: fine pointers only, so
+   * touch devices keep the keyboard bar. Hidden while `readonly`.
+   */
+  toolbar?: false | 'auto' | 'always';
+  /** Toolbar buttons (default: `defaultMemoToolbarItems(labels)`). */
+  toolbarItems?: readonly MemoBarItem[];
+  /** Keep the toolbar at the top of the scroll container. */
+  toolbarSticky?: boolean;
   /** Text selection became empty / non-empty (also on the root as `data-selection`). */
   onSelectionChange?: (state: { empty: boolean }) => void;
   /**
@@ -103,7 +113,7 @@ function sameContent(editor: Editor, value: MemoEditorContent): boolean {
 }
 
 /**
- * Memo-style editor (`@rchemist/editor/memo`): no toolbar, Markdown shortcuts, a selection menu,
+ * Memo-style editor (`@rchemist/editor/memo`): an opt-in toolbar, Markdown shortcuts, a selection menu,
  * a keyboard accessory bar on phones, photos with captions, link cards. Emits tiptap JSON in the
  * memo schema (docs/memo.md).
  */
@@ -124,6 +134,9 @@ export const MemoEditor = forwardRef<MemoEditorHandle, MemoEditorProps>(function
     selectionMenu = true,
     keyboardBar = 'auto',
     keyboardBarItems,
+    toolbar = false,
+    toolbarItems,
+    toolbarSticky = false,
     onSelectionChange,
     extensions,
     editorProps,
@@ -307,6 +320,15 @@ export const MemoEditor = forwardRef<MemoEditorHandle, MemoEditorProps>(function
       data-selection={selectionEmpty ? '0' : '1'}
       style={style}
     >
+      {editor && !readonly && toolbar !== false && (
+        <MemoToolbar
+          editor={editor}
+          labels={resolved}
+          mode={toolbar}
+          items={toolbarItems}
+          sticky={toolbarSticky}
+        />
+      )}
       <EditorContent editor={editor} />
       {editor && !readonly && selectionMenu !== false && (
         <SelectionMenu editor={editor} labels={resolved} items={menuItems} />

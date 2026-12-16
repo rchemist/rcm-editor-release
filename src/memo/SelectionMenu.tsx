@@ -5,6 +5,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import type {} from '@tiptap/starter-kit';
 import type { MemoLabels } from './labels';
 import { MEMO_ICONS } from './icons';
+import { useLinkEditing } from './linkEditing';
 
 export type SelectionMenuItem = 'bold' | 'italic' | 'underline' | 'link' | 'block';
 
@@ -101,18 +102,6 @@ export function isCoarsePointer(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 }
 
-/** The link address if it is a well-formed http, https or mailto URL, else null. */
-function safeHref(value: string): string | null {
-  const href = value.trim();
-  if (!/^(https?:\/\/|mailto:)\S+$/i.test(href)) return null;
-  try {
-    new URL(href);
-    return href;
-  } catch {
-    return null;
-  }
-}
-
 /** Places the menu next to the selection, inside the visual viewport. */
 function place(editor: Editor, menu: HTMLElement, touch: boolean) {
   let from: { left: number; top: number; bottom: number };
@@ -156,12 +145,9 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
   const { dom, focused, focusProps } = useEditorFocus(editor, rootRef);
   const [pointerDown, setPointerDown] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  /** Link row: closed, the edit/remove actions, or the address input. */
-  const [linkRow, setLinkRow] = useState<'closed' | 'actions' | 'input'>('closed');
-  const [url, setUrl] = useState('');
-  const [invalid, setInvalid] = useState(false);
   const [, setLayout] = useState(0);
   const touched = useRef(false);
+  const link = useLinkEditing(editor, labels, 'rcm-selection');
 
   const { selection } = editor.state;
   const visible =
@@ -178,10 +164,7 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
   visibleRef.current = visible;
 
   useEffect(() => {
-    const reset = () => {
-      setDismissed(false);
-      setLinkRow('closed');
-    };
+    const reset = () => setDismissed(false);
     editor.on('selectionUpdate', reset);
     return () => void editor.off('selectionUpdate', reset);
   }, [editor]);
@@ -263,35 +246,6 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
     </button>
   );
 
-  const href = String(editor.getAttributes('link').href ?? '');
-  const linked = editor.isActive('link');
-
-  const openInput = () => {
-    setUrl(href);
-    setInvalid(false);
-    setLinkRow('input');
-  };
-  const closeLinkRow = () => {
-    // Focus first: removing the focused input would drop focus to the body.
-    editor.view.focus();
-    setLinkRow('closed');
-  };
-  const applyLink = () => {
-    const next = safeHref(url);
-    if (!next) {
-      setInvalid(true);
-      return;
-    }
-    closeLinkRow();
-    const chain = editor.chain().focus();
-    if (linked) chain.extendMarkRange('link');
-    chain.setLink({ href: next }).run();
-  };
-  const removeLink = () => {
-    closeLinkRow();
-    editor.chain().focus().extendMarkRange('link').unsetLink().run();
-  };
-
   const listKind = editor.isActive('bulletList')
     ? 'bulletList'
     : editor.isActive('orderedList')
@@ -325,17 +279,7 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
   const renderItem = (item: SelectionMenuItem): ReactNode => {
     if (item === 'link') {
       if (!has('setLink')) return null;
-      return button(
-        'link',
-        labels.link,
-        MEMO_ICONS.link,
-        () => {
-          if (linkRow !== 'closed') closeLinkRow();
-          else if (linked) setLinkRow('actions');
-          else openInput();
-        },
-        { pressed: linked },
-      );
+      return button('link', labels.link, MEMO_ICONS.link, link.toggle, { pressed: link.linked });
     }
     if (item === 'block') {
       const blocks = BLOCKS.filter((block) => has(block.command));
@@ -373,7 +317,7 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
     if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    if (linkRow !== 'closed') closeLinkRow();
+    if (link.open) link.close();
     else {
       editor.view.focus();
       setDismissed(true);
@@ -394,43 +338,7 @@ export function SelectionMenu({ editor, labels, items = DEFAULT_ITEMS }: Selecti
       {...focusProps}
     >
       <div className="rcm-selection-row">{items.map(renderItem)}</div>
-      {linkRow === 'actions' && (
-        <div className="rcm-selection-row">
-          {button('link-edit', labels.linkEdit, MEMO_ICONS.linkEdit, openInput)}
-          {button('link-remove', labels.linkRemove, MEMO_ICONS.linkRemove, removeLink)}
-        </div>
-      )}
-      {linkRow === 'input' && (
-        <div className="rcm-selection-row">
-          <input
-            type="url"
-            className="rcm-selection-input"
-            data-testid="rcm-selection-link-input"
-            aria-label={labels.link}
-            aria-invalid={invalid}
-            placeholder={labels.linkPlaceholder}
-            autoFocus
-            value={url}
-            onChange={(event) => {
-              setUrl(event.target.value);
-              setInvalid(false);
-            }}
-            onKeyDown={(event) => {
-              // Enter that only commits an IME composition must not apply.
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              applyLink();
-            }}
-          />
-          {button('link-apply', labels.linkApply, MEMO_ICONS.linkApply, applyLink)}
-          {linked && button('link-remove', labels.linkRemove, MEMO_ICONS.linkRemove, removeLink)}
-        </div>
-      )}
-      {linkRow === 'input' && invalid && (
-        <div className="rcm-selection-error" role="alert">
-          {labels.linkInvalid}
-        </div>
-      )}
+      {link.rows}
     </div>
   );
 }

@@ -25,39 +25,28 @@ function inputs(): { name: string; html: string }[] {
   return out;
 }
 
-// ~600-block inputs: same CPU-bound HTML load budget as `roundtripGate.test.ts` on CI.
-const budget = (name: string): number | undefined => (name.includes('large') ? 20_000 : undefined);
-
 describe('load-path deduplication (output-equivalence guard)', () => {
   for (const entry of inputs()) {
-    it(
-      `${entry.name}: skipped scan equals the slow-path scan`,
-      () => {
-        const editor = makeEditor(entry.html);
-        const preserved = preserveHtmlForLoad(entry.html, editor.schema, {
-          source: 'setContent',
-        });
-        expect(getContentReport(editor)?.unknownHtml).toEqual(
-          scanUnknownHtml(preserved.html, editor.schema),
-        );
-      },
-      budget(entry.name),
-    );
+    it(`${entry.name}: skipped scan equals the slow-path scan`, () => {
+      const editor = makeEditor(entry.html);
+      const preserved = preserveHtmlForLoad(entry.html, editor.schema, {
+        source: 'setContent',
+      });
+      expect(getContentReport(editor)?.unknownHtml).toEqual(
+        scanUnknownHtml(preserved.html, editor.schema),
+      );
+    });
 
-    it(
-      `${entry.name}: insert path reports match the slow-path scan`,
-      () => {
-        const editor = makeEditor('<p>anchor</p>');
-        editor.commands.insertContent(entry.html);
-        const report = getContentReport(editor);
-        expect(report?.format).toBe('html');
-        const preserved = preserveHtmlForLoad(entry.html, editor.schema, {
-          source: 'insertContent',
-        });
-        expect(report?.unknownHtml).toEqual(scanUnknownHtml(preserved.html, editor.schema));
-        expect(report?.rawHtml).toEqual(preserved.rawHtml);
-      },
-      budget(entry.name),
-    );
+    it(`${entry.name}: insert path reports match the slow-path scan`, () => {
+      const editor = makeEditor('<p>anchor</p>');
+      editor.commands.insertContent(entry.html);
+      const report = getContentReport(editor);
+      expect(report?.format).toBe('html');
+      const preserved = preserveHtmlForLoad(entry.html, editor.schema, {
+        source: 'insertContent',
+      });
+      expect(report?.unknownHtml).toEqual(scanUnknownHtml(preserved.html, editor.schema));
+      expect(report?.rawHtml).toEqual(preserved.rawHtml);
+    });
   }
 });

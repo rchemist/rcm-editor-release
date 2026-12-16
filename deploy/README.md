@@ -23,9 +23,10 @@ docker compose -f deploy/compose.pdf.yaml -p pdf-local1 down -v --remove-orphans
 
 ## 이미지와 플래그
 
-- 이미지: `gotenberg/gotenberg:8.37.0` (MIT, exact tag 고정. `:8`·`:latest` 금지).
-  manifest list 다이제스트(2026-10-30 조회):
-  `sha256:f29984bd1e226bf1b93ba90af06000afa8b315853e99d27b9aaa41b93f15c769`.
+- 이미지: `gotenberg/gotenberg:9.14.0` (MIT, exact tag + 다이제스트 고정. `:9`·`:latest` 금지).
+  manifest list 다이제스트(2026-12-15 조회):
+  `sha256:8edd96f0388e01c5f6b1ea84fe53d5f98abcd68a444030260004551f84433cf9`.
+  Gotenberg 9는 HTML 라우트로 보낸 페이지 자체에도 allow/deny 목록을 적용한다(8은 하위 리소스만).
 - `--api-timeout=60s`: 요청 전체 상한. 초과분은 503으로 실패한다.
 - `--chromium-max-queue-size=16`: Chromium 대기열 상한. 폭주 시 무한 대기가 아니라 503으로
   빨리 실패한다(0은 무제한이라 쓰지 않는다).
@@ -67,7 +68,7 @@ Gotenberg(`/forms/chromium/convert/html`)와 맞지 않는다. 업로드된 파�
 
 ## 쪽 바닥글·쪽 번호
 
-고정한 Chromium(8.37.0)은 CSS `@page` margin box(`@top-center`·`@bottom-center`)를
+고정한 Chromium(Gotenberg 9.14.0)은 CSS `@page` margin box(`@top-center`·`@bottom-center`)를
 렌더한다. `renderPrintHtml({ header, footer })`의 margin box 규칙이 그대로 PDF에 나온다.
 `{page}`·`{pages}` 자리는 `counter(page)`·`counter(pages)`로 바뀌어 실제 쪽 번호가 찍힌다.
 프로브(단독 `@page` 문서, `footer.html` 없음)로 머리말·`마진 1 / 1` 바닥글 렌더를 확인했다.

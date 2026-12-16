@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 
 describe('memo entry without a DOM', () => {
-  it('imports and server-renders the editor shell', { timeout: 20_000 }, async () => {
+  it('imports and server-renders the editor shell', async () => {
     expect(typeof globalThis.document).toBe('undefined');
     const memo = await import('../../src/memo/index');
     await import('../../src/index');

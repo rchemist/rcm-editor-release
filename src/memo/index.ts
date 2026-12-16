@@ -21,6 +21,7 @@ export { SelectionMenu } from './SelectionMenu';
 export type { SelectionMenuItem, SelectionMenuProps } from './SelectionMenu';
 export { KeyboardBar, defaultMemoBarItems, memoBarItems } from './KeyboardBar';
 export type { KeyboardBarProps, MemoBarItem } from './KeyboardBar';
+export { defaultMemoToolbarItems } from './Toolbar';
 export { MemoImage, isHostImageSrc } from '../extensions/memoImage';
 export type { MemoImageAttrs, MemoImageOptions } from '../extensions/memoImage';
 export { LinkCard, isAllowedLinkUrl } from '../extensions/linkCard';

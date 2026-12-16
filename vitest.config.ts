@@ -21,5 +21,8 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/setup.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', 'e2e/**'],
+    // Hang guard, not a speed budget: CPU-bound jsdom tests take 1 s on a fast host and 30 s on a
+    // loaded CI runner. Do not set shorter per-test timeouts.
+    testTimeout: 120_000,
   },
 });

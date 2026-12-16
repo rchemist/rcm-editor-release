@@ -1,4 +1,5 @@
-/* --- memo mode: selection menu and keyboard accessory bar --- */
+/* --- memo mode: toolbar, selection menu and keyboard accessory bar --- */
+.rcm-memo .rcm-memo-toolbar,
 .rcm-memo .rcm-selection-menu,
 .rcm-memo .rcm-keyboard-bar {
   box-sizing: border-box;
@@ -24,6 +25,20 @@
   border-radius: var(--rcm-editor-radius);
   box-shadow: var(--rcm-editor-menu-shadow);
 }
+.rcm-memo .rcm-memo-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rcm-editor-space-1);
+  margin-bottom: var(--rcm-editor-space-2);
+  padding: var(--rcm-editor-space-1);
+  border-bottom: var(--rcm-editor-border-width) solid var(--rcm-editor-menu-border);
+}
+.rcm-memo .rcm-memo-toolbar--sticky {
+  position: sticky;
+  top: var(--rcm-memo-toolbar-top, 0px);
+  z-index: 10;
+}
+.rcm-memo .rcm-memo-toolbar__items,
 .rcm-memo .rcm-selection-row,
 .rcm-memo .rcm-selection-blocks {
   display: flex;

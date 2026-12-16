@@ -2,6 +2,26 @@
 
 이 파일은 `@rchemist/editor` 의 공개된 변경 이력을 기록합니다.
 
+## [Unreleased]
+
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- 메모 모드: 본문 위에 놓이는 선택형 도구 막대. `<MemoEditor toolbar={false | 'auto' | 'always'} />`(기본 `false`, `'auto'`는 마우스 같은 정밀 포인터에서만), `toolbarItems`, `toolbarSticky`, `defaultMemoToolbarItems(labels)`. 안내: [docs/memo.md](./docs/memo.md).
+- `memoBarItems`에 `bold`·`italic`·`underline`·`link`·`codeBlock`·`divider` 추가(`link`는 도구 막대가 있어야 동작). 라벨 `codeBlock`·`divider`·`toolbar` 추가.
+
+## [0.2.1] - 2026-12-15
+
+### Security
+
+- `dompurify`를 `^3.5.1`로 올렸습니다(GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q: `SAFE_FOR_TEMPLATES` 우회). 이 패키지의 HTML 정책은 `SAFE_FOR_TEMPLATES`를 쓰지 않지만, 앱이 취약한 사본으로 해석되지 않도록 하한을 올렸습니다.
+
+### Changed
+
+- `@tiptap/core`·`@tiptap/pm`·`@tiptap/react` peer와 tiptap 확장 의존성을 모두 정확한 `3.35.2`로 고정했습니다(이전 `^3.32.1`). 앱의 `@tiptap/*`도 모두 `3.35.2`로 고정하세요. 안내: [docs/tiptap-versions.md](./docs/tiptap-versions.md).
+- 찾기 패널의 이전·다음 단추와 Enter/Shift+Enter는 tiptap 3.35에서도 이전처럼 강조된 결과에서 바로 다음(이전) 결과로 이동합니다.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

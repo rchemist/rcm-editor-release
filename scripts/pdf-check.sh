@@ -82,7 +82,7 @@ node "$ROOT/scripts/pdf-check-drive.mjs" --server "http://127.0.0.1:${SRV_PORT}"
 VERIFY_ARGS="--out $OUT"
 if ! (command -v pdftotext >/dev/null && command -v pdffonts >/dev/null && command -v pdfinfo >/dev/null); then
   echo "pdf-check: local poppler missing — using pinned container fallback"
-  POPPLER_IMAGE="docker.io/library/debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
+  POPPLER_IMAGE="docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
   POPPLER_CID="$(docker run -d --label "ci.run=${RUN_ID}" -v "${OUT}:${OUT}" "$POPPLER_IMAGE" sleep infinity)"
   docker exec "$POPPLER_CID" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -qy poppler-utils >/dev/null' \
     || fail "poppler install in fallback container failed"
