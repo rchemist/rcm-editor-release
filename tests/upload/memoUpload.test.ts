@@ -4,7 +4,7 @@ import type { JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { RcmUploadError, normalizeUploadResult } from '../../src/upload';
 import type { RcmUploadContext, RcmUploadResult, RcmUploader } from '../../src/upload';
-import { Upload } from '../../src/index';
+import { Upload, createMemoExtensions } from '../../src/index';
 import type { UploadOptions } from '../../src/index';
 import { destroyEditors, makeEditor } from '../helpers/editor';
 import { imageFile } from '../helpers/fakeXhr';
@@ -220,6 +220,38 @@ describe('pending uploads', () => {
     expect(counts).toEqual([1, 0]);
     expect(JSON.stringify(editor.getJSON())).toBe(before);
     expect(revoked).toHaveLength(1);
+  });
+});
+
+describe('placeholder position', () => {
+  it('in a memo list item the placeholder is a block where the image lands, after the list', async () => {
+    const { uploader, calls } = manual();
+    const editor = new Editor({
+      extensions: createMemoExtensions({ upload: { uploadImage: uploader } }),
+      content: '<p>above</p><ul><li><p>item</p></li></ul><p>below</p>',
+    });
+    editor.commands.setTextSelection(14); // end of the item text
+    editor.commands.uploadFiles([imageFile('a.png')]);
+    await tick();
+    const list = editor.view.dom.querySelector('ul')!;
+    const placeholder = q(editor, 'rcm-upload-placeholder');
+    // Breaks when the placeholder is drawn at the cursor, inside the item.
+    expect(placeholder?.classList.contains('rcm-upload-widget--block')).toBe(true);
+    expect(list.contains(placeholder)).toBe(false);
+    expect(list.nextElementSibling).toBe(placeholder);
+
+    calls[0]!.resolve('https://c.test/a.png');
+    await editor.storage.upload.whenSettled();
+    // The image takes the placeholder's place.
+    expect(q(editor, 'rcm-upload-placeholder')).toBeNull();
+    expect((editor.getJSON().content ?? []).map((n) => n.type)).toEqual([
+      'paragraph',
+      'bulletList',
+      'image',
+      'paragraph',
+    ]);
+    expect(list.nextElementSibling?.tagName).toBe('FIGURE');
+    editor.destroy();
   });
 });
 

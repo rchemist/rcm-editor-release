@@ -40,6 +40,14 @@
   vertical-align: middle;
   user-select: none;
 }
+/* Drawn as a block where its result will land (a memo list item holds no image, so an image
+ * uploaded in it goes below the list): the spacing of a figure, so nothing moves when the result
+ * takes the placeholder's place. */
+.rcm-editor .rcm-upload-widget--block {
+  display: flex;
+  width: fit-content;
+  margin: var(--rcm-editor-space-3) 0;
+}
 .rcm-editor .rcm-upload-widget--error {
   border-color: var(--rcm-editor-color-warning-border);
   background: var(--rcm-editor-color-warning-bg);

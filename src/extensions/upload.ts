@@ -3,8 +3,9 @@
 import { Extension } from '@tiptap/core';
 import type { Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
-import type { EditorState, Transaction } from '@tiptap/pm/state';
+import type { EditorState } from '@tiptap/pm/state';
 import type { Node as PMNode, NodeType } from '@tiptap/pm/model';
+import { Transform } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { base64Uploader } from '../upload/uploaders';
 import { normalizeUploadResult } from '../upload/uploaders';
@@ -53,7 +54,10 @@ export interface UploadOptions extends UploadHandlers {
 }
 
 export interface UploadFilesOptions {
-  /** Document position of the placeholder (default: end of the selection). */
+  /**
+   * Document position of the result (default: end of the selection). An image whose block lands
+   * outside the textblock there is drawn, and inserted, at that landing position.
+   */
   at?: number;
 }
 
@@ -66,11 +70,11 @@ declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     upload: {
       /**
-       * Runs files through the upload pipeline: each gets a placeholder at `at`, then the
-       * uploader's result is inserted there (images as `image`, other files as a link with the
-       * file name when `uploadFile` exists). Returns false when nothing was accepted (no files
-       * the pipeline handles, or the editor is not editable). Failures leave the document
-       * unchanged and show an error placeholder.
+       * Runs files through the upload pipeline: each gets a placeholder where its result will land,
+       * then the uploader's result is inserted at the placeholder (images as `image`, other files
+       * as a link with the file name when `uploadFile` exists). Returns false when nothing was
+       * accepted (no files the pipeline handles, or the editor is not editable). Failures leave
+       * the document unchanged and show an error placeholder.
        */
       uploadFiles: (files: readonly File[] | FileList, options?: UploadFilesOptions) => ReturnType;
     };
@@ -92,6 +96,8 @@ interface Entry {
   previewUrl: string | null;
   /** Placeholder was moved in front of a later file's result (see `complete`). */
   before: boolean;
+  /** Drawn as a block where the result lands, not inline at the cursor (see `blockAnchor`). */
+  block: boolean;
 }
 
 type Action =
@@ -143,7 +149,7 @@ function findPos(state: EditorState, id: number): number | null {
  * is its start / end (this keeps the placeholders of sibling uploads alive) or splits the textblock; inline
  * content at a block boundary gets its own paragraph.
  */
-function insertResult(tr: Transaction, pos: number, node: PMNode): void {
+function insertResult(tr: Transform, pos: number, node: PMNode): void {
   const $pos = tr.doc.resolve(pos);
   if (node.isInline) {
     if ($pos.parent.inlineContent) {
@@ -166,6 +172,44 @@ function insertResult(tr: Transaction, pos: number, node: PMNode): void {
     }
   }
   tr.replaceWith(pos, pos, node);
+}
+
+/**
+ * Where the placeholder of a block result is drawn: `null` keeps it at `pos`. Only a block that
+ * lands outside the parent of the textblock at `pos` gets that landing position instead, read back
+ * from a rehearsal of the insert of `complete` so the two cannot disagree. A memo list item holds
+ * a single paragraph, so an image uploaded in it lands below the list (between the items when
+ * more follow), never in the item: its placeholder is a block there.
+ */
+function blockAnchor(doc: PMNode, pos: number, node: PMNode): number | null {
+  if (node.isInline) return null;
+  const $pos = doc.resolve(pos);
+  if (!$pos.parent.isTextblock) return null;
+  const probe = new Transform(doc);
+  try {
+    insertResult(probe, pos, node);
+  } catch {
+    return null; // fits nowhere (`complete` fails too): the placeholder stays at the cursor
+  }
+  let landing = -1;
+  probe.mapping.maps.forEach((map) =>
+    map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+      if (landing >= 0) return;
+      probe.doc.nodesBetween(newFrom, newTo, (child, at) => {
+        if (child.type !== node.type) return true;
+        landing = at;
+        return false;
+      });
+    }),
+  );
+  if (landing < 0) return null;
+  const $landing = probe.doc.resolve(landing);
+  const host = $pos.node($pos.depth - 1);
+  // Beside the textblock, inside its parent: the placeholder stays with the cursor.
+  if ($landing.depth === $pos.depth - 1 && $landing.parent.type === host.type) return null;
+  const anchor = probe.mapping.invert().map(landing, 1);
+  // The textblock is split around the result: it has no block position to be drawn at.
+  return doc.resolve(anchor).parent.isTextblock ? null : anchor;
 }
 
 /** Forgets the entry and frees its preview URL. */
@@ -415,6 +459,7 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
       const root = document.createElement('span');
       root.className = 'rcm-upload-widget';
       root.setAttribute('contenteditable', 'false');
+      if (entry.block) root.classList.add('rcm-upload-widget--block');
       const name = document.createElement('span');
       name.className = 'rcm-upload-name';
       name.textContent = entry.file.name;
@@ -496,11 +541,15 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
           const at = Math.max(0, Math.min(options?.at ?? state.selection.to, size));
           const actions: Action[] = [];
           const started: Entry[] = [];
+          const image = state.schema.nodes.image;
           for (const file of list) {
+            const kind = isImageFile(file) ? 'image' : 'file';
+            const anchor =
+              kind === 'image' && image ? blockAnchor(tr.doc, at, image.create()) : null;
             const entry: Entry = {
               id: storage.nextId++,
               file,
-              kind: isImageFile(file) ? 'image' : 'file',
+              kind,
               status: 'uploading',
               progress: 0,
               error: null,
@@ -508,9 +557,10 @@ export const Upload = Extension.create<UploadOptions, UploadStorage>({
               el: null,
               previewUrl: null,
               before: false,
+              block: anchor !== null,
             };
             storage.entries.set(entry.id, entry);
-            actions.push({ type: 'add', id: entry.id, pos: at });
+            actions.push({ type: 'add', id: entry.id, pos: anchor ?? at });
             started.push(entry);
           }
           tr.setMeta(UPLOAD_PLUGIN_KEY, actions);

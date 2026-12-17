@@ -41,6 +41,7 @@ import { MemoEditor } from '@rchemist/editor/memo';
 
 - `src`에는 호스트가 저장하는 값(URL 또는 `a_7f3k2m9x` 같은 자원 ID)이 그대로 들어갑니다. `http:`·`https:`·`data:`·`blob:`이 아닌 `src`는 화면에 보일 때만 `resolveAsset(src)`로 주소를 얻습니다(동기·Promise 모두 가능). 풀지 못하면 빈 상자(`data-asset-state="missing"`)로 보입니다.
 - 고르기·붙여넣기·끌어다 놓기로 넣은 사진은 즉시 미리보기로 보이고 뒤에서 올라갑니다. 미리보기는 문서 밖 장식이라 JSON에 `blob:`이 들어가지 않습니다. 여러 장은 고른 순서대로 들어갑니다.
+- 목록 항목에는 사진이 들어갈 수 없어서, 항목에서 넣은 사진은 목록 밑(뒤에 항목이 더 있으면 항목 사이)에 들어갑니다. 자리 표시도 사진이 들어갈 그 자리에 블록으로 보입니다.
 - 올리는 중인 수: `onPendingUploadsChange(count)`, `ref.current.pendingUploads()`, `ref.current.whenUploadsSettled()`. 공개 전 대기에 씁니다.
 - 실패하면 `onUploadError(error, file)`가 불리고(`error.cause`가 업로더가 던진 값) 자리 표시에 다시 시도·닫기가 나옵니다.
 - 오프라인 사진처럼 호스트가 직접 관리하는 사진은 임시 ID(`local_<uuid>`)로 넣고 `resolveAsset`이 기기 미리보기 주소를 돌려주게 한 뒤, 업로드가 끝나면 바꿉니다.
