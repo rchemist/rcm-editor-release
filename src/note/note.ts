@@ -26,7 +26,7 @@ import { noteLink, stripLinks } from './link';
 import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner } from './paste';
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { autoLink } from './autoLink';
-import { flattenLists } from './clipboard';
+import { shapePasted } from './pasteHtml';
 import { AFTER_REMOTE, createEditor } from './editor';
 import { lineLooks, waiting } from './view';
 import { nodes, schema } from './schema';
@@ -196,29 +196,48 @@ function queued(doc: Y.Doc) {
   };
 }
 
-const findKey = new PluginKey<string[]>('find');
+interface Search {
+  words: readonly string[];
+  /** Where the current match starts. */
+  at: number;
+}
+
+const findKey = new PluginKey<Search>('find');
 
 /** Marks the words of a search. Positions are worked out from the document each time. */
-const finder = () =>
-  new Plugin<string[]>({
+const finder = (start: Search = { words: [], at: 0 }) =>
+  new Plugin<Search>({
     key: findKey,
     state: {
-      init: () => [],
-      apply: (tr, words) => (tr.getMeta(findKey) as string[] | undefined) ?? words,
+      init: () => start,
+      apply(tr, search, before) {
+        const next = tr.getMeta(findKey) as Search | undefined;
+        if (next) return next;
+        if (!tr.docChanged || !search.words.length) return search;
+        return { ...search, at: moved(before.doc, tr.doc, search.at) };
+      },
     },
     props: {
       decorations(state) {
-        const words = findKey.getState(state)!;
+        const { words, at } = findKey.getState(state)!;
         if (!words.length) return null;
         return DecorationSet.create(
           state.doc,
           matches(state.doc, words).map(([from, to]) =>
-            Decoration.inline(from, to, { class: 'found' }),
+            Decoration.inline(from, to, { class: from === at ? 'found found--current' : 'found' }),
           ),
         );
       },
     },
   });
+
+/** Where `pos` went. Steps do not tell: another device's change replaces the whole document. */
+function moved(before: PMNode, after: PMNode, pos: number): number {
+  const start = before.content.findDiffStart(after.content);
+  if (start === null || pos < start) return pos;
+  const end = before.content.findDiffEnd(after.content)!;
+  return pos >= end.a ? pos + end.b - end.a : Math.min(pos, after.content.size);
+}
 
 function matches(doc: PMNode, words: readonly string[]): [number, number][] {
   const out: [number, number][] = [];
@@ -232,7 +251,16 @@ function matches(doc: PMNode, words: readonly string[]): [number, number][] {
     }
     return false;
   });
-  return out.sort((a, b) => a[0] - b[0]);
+  // Of words that start at the same place the longest counts.
+  return out
+    .sort((a, b) => a[0] - b[0] || b[1] - a[1])
+    .filter(([from], i, all) => from !== all[i - 1]?.[0]);
+}
+
+/** The current match of a search, counted from 1 (0: none), and how many there are. */
+export interface NoteMatch {
+  at: number;
+  count: number;
 }
 
 export interface NoteHandle extends BarEditor {
@@ -246,8 +274,13 @@ export interface NoteHandle extends BarEditor {
   remoteArrived(): void;
   /** Apply what is held now, e.g. before the note is closed. Not while composing. */
   flush(): void;
-  /** Mark the words of a search and bring the first into view. */
-  find(words: readonly string[]): void;
+  /** Mark the words of a search and bring the first into view. No words end the search. */
+  find(words: readonly string[]): NoteMatch;
+  /**
+   * Go to the next (`1`) or previous (`-1`) match, around the ends of the note. The cursor and the
+   * focus stay where they are.
+   */
+  findNext(dir?: 1 | -1): NoteMatch;
   /** Something arrived on this device that a picture here may be waiting for. */
   refreshImages(): void;
   /** Uploads pictures; false when none was accepted. */
@@ -418,19 +451,21 @@ export function openNote(
     return true;
   }
 
+  /** Where something is being dropped, which is not where the cursor is. */
+  let droppedAt: number | null = null;
+
   /** Pasted HTML as a note takes it: Office and Hangul junk cleaned, lists flat, no far pictures. */
   function cleanPasted(html: string): string {
     let out = html;
     if (cleaner && !out.includes('data-pm-slice') && hasOfficeMarks(out)) {
       out = cleaner.normalizePastedHtml(out, { schema, policy: 'sanitize' }).html;
     }
-    out = flattenLists(out);
-    if (!/<img/i.test(out)) return out;
-    const page = new DOMParser().parseFromString(out, 'text/html');
-    for (const img of page.body.querySelectorAll('img')) {
-      if (!isImageSrc(img.getAttribute('src') ?? '')) img.remove();
-    }
-    return page.body.innerHTML;
+    const $at = droppedAt === null ? view.state.selection.$from : view.state.doc.resolve(droppedAt);
+    droppedAt = null;
+    return shapePasted(out, {
+      keepsImage: isImageSrc,
+      intoCell: $at.depth > 0 && $at.node(1).type === nodes.table,
+    });
   }
 
   const composing = () => composition || view.composing;
@@ -449,7 +484,7 @@ export function openNote(
     const state = EditorState.create({
       schema,
       doc: viewOnlyDoc(fragmentIn(copy, body)),
-      plugins: [finder(), lineLooks(), events()],
+      plugins: [finder(findKey.getState(view.state)), lineLooks(), events()],
     });
     view.setProps({ editable: () => false });
     view.updateState(state);
@@ -470,6 +505,7 @@ export function openNote(
     props: {
       handleDOMEvents: {
         paste(editor, event) {
+          droppedAt = null;
           const data = event.clipboardData;
           if (!data) return false;
           const html = data.getData('text/html');
@@ -496,9 +532,10 @@ export function openNote(
         },
         drop(editor, event) {
           const files = options.uploadImage ? pictures(event.dataTransfer?.files) : [];
+          const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
+          droppedAt = files.length ? null : (at?.pos ?? null);
           if (!files.length) return false;
           event.preventDefault();
-          const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
           if (at)
             editor.dispatch(
               editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at.pos))),
@@ -552,6 +589,15 @@ export function openNote(
     // Bound to a throwaway document first, then locked: the real one is never handed over.
     view = createEditor(mount, new Y.Doc().getXmlFragment('body'), parts);
     lock(unreadable, start);
+  }
+
+  function goTo(words: readonly string[], index: number): NoteMatch {
+    const all = matches(view.state.doc, words);
+    const search: Search = { words, at: all[index]?.[0] ?? 0 };
+    view.dispatch(view.state.tr.setMeta(findKey, search));
+    if (!all.length) return { at: 0, count: 0 };
+    view.dom.querySelector('.found--current')?.scrollIntoView?.({ block: 'center' });
+    return { at: index + 1, count: all.length };
   }
 
   function textBeforeCursor() {
@@ -768,8 +814,15 @@ export function openNote(
     },
     find(words: readonly string[]) {
       const lower = words.map((w) => w.toLocaleLowerCase()).filter(Boolean);
-      view.dispatch(view.state.tr.setMeta(findKey, lower));
-      if (lower.length) view.dom.querySelector('.found')?.scrollIntoView?.({ block: 'center' });
+      return goTo(lower, 0);
+    },
+    findNext(dir = 1) {
+      const { words, at } = findKey.getState(view.state)!;
+      const all = matches(view.state.doc, words);
+      const before = all.filter(([from]) => from < at).length;
+      const here = all[before]?.[0] === at ? 1 : 0;
+      const next = dir === 1 ? before + here : before - 1;
+      return goTo(words, (next + all.length) % (all.length || 1));
     },
     refreshImages() {
       for (const load of [...(waiting.get(view) ?? [])]) load();

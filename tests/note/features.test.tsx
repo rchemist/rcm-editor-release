@@ -135,6 +135,20 @@ describe('pasted HTML', () => {
     expect(note.view.state.doc.firstChild!.attrs.kind).toBe('bullet');
   });
 
+  it('keeps a Word table whole', async () => {
+    const cell = (text: string) =>
+      `<td width=100 valign=top style='border:solid windowtext 1.0pt;mso-border-alt:solid'><p class=MsoNormal><span lang=EN-US>${text}<o:p></o:p></span></p></td>`;
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><!--StartFragment--><p class=MsoNormal>앞<br>줄<o:p></o:p></p><table class=MsoTableGrid border=1><tr>${cell('가')}${cell('나')}</tr><tr>${cell('다')}${cell('<o:p>&nbsp;</o:p>')}</tr></table><!--EndFragment--></body></html>`;
+    const { note, clock, view } = open(noteDoc(1, ''));
+    clock.advance(CLEANER_DELAY_MS);
+    await import('../../src/paste/normalize');
+    await act(async () => {});
+    paste(note, html);
+    expect(texts(view).slice(0, 3)).toEqual(['앞', '줄', '가나다']);
+    expect(view.dom.querySelectorAll('table')).toHaveLength(1);
+    expect(view.dom.querySelectorAll('td')).toHaveLength(4);
+  });
+
   it('keeps host pictures and drops pictures from elsewhere', () => {
     const { note, doc } = open(noteDoc(1, ''));
     paste(
@@ -144,6 +158,174 @@ describe('pasted HTML', () => {
     expect(body(doc)).toContain(HASH);
     expect(body(doc)).not.toContain('example.com');
     expect(body(doc)).not.toContain('file:');
+  });
+});
+
+describe('the shape of pasted HTML', () => {
+  const cells = (...text: string[]) => text.map((t) => `<td>${t}</td>`).join('');
+  const table = (...rows: string[]) =>
+    `<table><tbody>${rows.map((r) => `<tr>${r}</tr>`).join('')}</tbody></table>`;
+  /** Lines as text, tables as rows of cells. */
+  const shape = (view: NoteHandle['view']) => {
+    const out: unknown[] = [];
+    view.state.doc.forEach((node) =>
+      out.push(
+        node.type.name === 'table'
+          ? node.content.content.map((row) => row.content.content.map((cell) => cell.textContent))
+          : node.textContent,
+      ),
+    );
+    return out;
+  };
+  const pasted = (html: string) => {
+    const side = open(noteDoc(1, ''));
+    paste(side.note, html);
+    return shape(side.view).filter((block, i, all) => block !== '' || i < all.length - 1);
+  };
+
+  it.each([
+    ['paragraphs', cells('<p>a</p>', '<p>b</p>'), ['a', 'b']],
+    [
+      'several blocks',
+      cells('<p>a</p><p>b</p>', '<h1>c</h1><ul><li>d</li><li>e</li></ul>'),
+      ['a b', 'c d e'],
+    ],
+    ['breaks', cells('a<br>b', '<div>c<br></div>'), ['a b', 'c']],
+    ['nothing', cells('<p><br></p>', '<p></p>'), ['', '']],
+  ])('keeps a table whole whose cells hold %s', (_name, row, expected) => {
+    expect(pasted(table(row, cells('x', 'y')))).toEqual([[expected, ['x', 'y']]]);
+  });
+
+  it('keeps such a table whole when another editor copied it', () => {
+    const html = table(cells('<p>a</p>', '<p>b</p>')).replace(
+      '<table',
+      '<table data-pm-slice="4 4 []"',
+    );
+    expect(pasted(html)).toEqual([[['a', 'b']]]);
+  });
+
+  it('takes a table that lays out a page as lines', () => {
+    const inner = table(cells('<p>x</p>', '<p>y</p>'));
+    expect(pasted(table(cells(`<p>a</p>${inner}<p>b</p>`)))).toEqual(['a', [['x', 'y']], 'b']);
+    expect(pasted(table(cells('<p>a</p><p>b</p>')))).toEqual(['a', 'b']);
+    expect(pasted(table(cells('<p>a</p>')))).toEqual([[['a']]]);
+  });
+
+  it.each([
+    ['<p>x = 1<br>y = 2</p>', ['x = 1', 'y = 2']],
+    ['a<br>b', ['a', 'b']],
+    ['<div>a<br><br><b>b<br>c</b></div>', ['a', '', 'b', 'c']],
+    ['<p>a<br></p><p>b</p>', ['a', 'b']],
+    ['<p>a<br><br></p><p>b</p>', ['a', '', 'b']],
+    ['<div>a</div><div><br></div><div>b</div>', ['a', '', 'b']],
+    ['<b style="font-weight:normal"><p>a</p><br><p>b</p></b>', ['a', '', 'b']],
+    ['<p>a</p><br class="Apple-interchange-newline">', ['a']],
+    ['<span>a</span><br><span>b</span><p>c</p>', ['a', 'b', 'c']],
+  ])('makes lines of the breaks in %s', (html, expected) => {
+    expect(pasted(html)).toEqual(expected);
+  });
+
+  it.each([
+    ['<pre>x = 1\n  y  = 2\n</pre>', ['x = 1', '  y  = 2']],
+    ['<pre><code>a\r\n\r\n<span>\tb\nc</span></code></pre>', ['a', '', '\tb', 'c']],
+    ['<pre>\n<div>a</div>\n<div>b</div>\n</pre>', ['a', 'b']],
+    ['<ul><li><pre>a\n  b</pre></li></ul>', ['a', '  b']],
+    ['<span style="white-space: pre-wrap">a\nb</span>', ['a', 'b']],
+    ['<p>a\nb</p>', ['a b']],
+    ['<pre style="white-space: normal">a\nb</pre>', ['a b']],
+  ])('keeps the lines and spaces of %j', (html, expected) => {
+    expect(pasted(html)).toEqual(expected);
+  });
+
+  it('gives only the first line of a list item its bullet, and a heading stays one', () => {
+    const { note, view } = open(noteDoc(1, ''));
+    paste(note, '<h1>t<br>u</h1><ul><li>a<br>b</li><li>c</li></ul>');
+    expect(view.state.doc.content.content.map((n) => [n.attrs.kind, n.textContent])).toEqual([
+      ['title', 't'],
+      ['title', 'u'],
+      ['bullet', 'a'],
+      ['body', 'b'],
+      ['bullet', 'c'],
+    ]);
+  });
+
+  it.each([
+    ['<p>a</p><p>b</p>', 'a b'],
+    ['a<br>b', 'a b'],
+    ['<ul><li>a</li><li>b</li></ul>', 'a b'],
+    ['<p data-pm-slice="1 1 []">a</p><p>b</p>', 'a b'],
+    [`<p>a</p>${table(cells('b', 'c'))}`, 'a b c'],
+  ])('joins %s pasted into a cell and leaves the table whole', (html, text) => {
+    const { note, view } = open(noteDoc(1, ''));
+    paste(note, table(cells('Q', 'R')));
+    cursor(view, at(view, 'Q'));
+    paste(note, html);
+    expect(shape(view)[0]).toEqual([[`Q${text}`, 'R']]);
+  });
+
+  it('keeps the text and marks around a break', () => {
+    const { note, doc } = open(noteDoc(1, '앞뒤'));
+    cursor(note.view, at(note.view, '앞'));
+    paste(note, '<p>a <strong>b<br>c</strong> d</p>');
+    expect(texts(note.view)).toEqual(['앞a b', 'c d뒤']);
+    expect(body(doc)).toContain('<strong>c</strong>');
+  });
+
+  it('takes a long run of breaks in good time', () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `l${i}`);
+    expect(pasted(`<div>${lines.join('<br>')}</div>`)).toEqual(lines);
+  });
+});
+
+describe('find', () => {
+  const start = () => open(noteDoc(1, '가 나', '나 가', '가'));
+  const current = (view: NoteHandle['view']) =>
+    [...view.dom.querySelectorAll('.found')].findIndex((el) => el.matches('.found--current')) + 1;
+
+  it('goes around the matches both ways and leaves the cursor', () => {
+    const { note, view } = start();
+    const { selection } = view.state;
+    expect(note.find(['가'])).toEqual({ at: 1, count: 3 });
+    expect([note.findNext(), note.findNext(1), note.findNext(1)].map((m) => m.at)).toEqual([
+      2, 3, 1,
+    ]);
+    expect(note.findNext(-1)).toEqual({ at: 3, count: 3 });
+    expect(current(view)).toBe(3);
+    expect(view.state.selection.eq(selection)).toBe(true);
+    expect(note.find([])).toEqual({ at: 0, count: 0 });
+    expect(view.dom.querySelector('.found')).toBeNull();
+    expect(note.findNext()).toEqual({ at: 0, count: 0 });
+    expect(note.find(['없음'])).toEqual({ at: 0, count: 0 });
+    expect(note.findNext(-1)).toEqual({ at: 0, count: 0 });
+  });
+
+  it('counts words that start at the same place once', () => {
+    const { note } = open(noteDoc(1, '가나 가'));
+    expect(note.find(['가', '가나'])).toEqual({ at: 1, count: 2 });
+    expect(note.findNext()).toEqual({ at: 2, count: 2 });
+  });
+
+  it('stays at its match when another device writes before it or that match goes', () => {
+    const { note, view, doc } = start();
+    note.find(['가']);
+    note.findNext();
+    const other = open(copyOf(doc, 2));
+    other.view.dispatch(other.view.state.tr.insertText('가 가 ', 1));
+    note.receive(Y.encodeStateAsUpdate(other.doc));
+    note.flush();
+    expect(current(view)).toBe(4);
+    const from = at(view, '나 가') - 1;
+    view.dispatch(view.state.tr.delete(from, from + 1));
+    expect(current(view)).toBe(0);
+    expect(note.findNext()).toEqual({ at: 4, count: 4 });
+  });
+
+  it('writes nothing', () => {
+    const { note, doc } = start();
+    const before = Y.encodeStateAsUpdate(doc);
+    note.find(['가']);
+    note.findNext();
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
   });
 });
 

@@ -36,11 +36,11 @@ const ref = useRef<NoteHandle>(null);
 
 ## 문서 형식
 
-| 요소 | 속성 |
-| -- | -- |
-| `line` | `kind`(`body`·`title`·`heading`·`bullet`·`number`·`check`), `indent`(0–8, 숫자), `checked`(불리언) |
-| `table` / `table_row` / `table_cell`·`table_header` | 칸은 `colspan`·`rowspan`·`colwidth` |
-| `image` | `src`(호스트의 ID), `alt` |
+| 요소                                                | 속성                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `line`                                              | `kind`(`body`·`title`·`heading`·`bullet`·`number`·`check`), `indent`(0–8, 숫자), `checked`(불리언) |
+| `table` / `table_row` / `table_cell`·`table_header` | 칸은 `colspan`·`rowspan`·`colwidth`                                                                |
+| `image`                                             | `src`(호스트의 ID), `alt`                                                                          |
 
 꾸밈은 `strong`, `em`입니다. 목록을 감싸는 요소와 제목 요소가 없습니다. 첫 줄이 제목으로 보입니다. 줄의 모양을 바꿔도 요소는 그대로라서, 그 사이 다른 기기가 친 글이 남습니다. 노트 앱이 지금 쓰는 편집 모듈의 문서와 요소·속성·값 타입이 같아 변환 없이 서로 엽니다.
 
@@ -65,32 +65,33 @@ interface Remote {
 
 ## NoteHandle
 
-| 멤버 | 설명 |
-| -- | -- |
-| `view` | ProseMirror `EditorView` |
-| `readOnly` | 읽기 전용이 된 이유(`Problem[]`) 또는 `null` |
-| `held`, `flush()` | 대기 중인 도착 수, 지금 적용(조합 중이 아닐 때). 닫기 전에 부릅니다 |
-| `receive(update)`, `remoteArrived()` | `remote` 없이 넣기, 도착 알림 |
-| `find(words)` | 단어 표시 후 첫 곳으로 이동 |
-| `addPhotos(files)`, `pendingUploads()`, `whenUploadsSettled()` | 사진 |
-| `refreshImages()` | 기기에 없던 사진이 도착했을 때 |
-| `imageSources()` | 노트의 사진 `src` 목록 |
-| `focusEnd()`, `destroy()` | |
+| 멤버                                                           | 설명                                                                                                                                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`                                                         | ProseMirror `EditorView`                                                                                                                                                  |
+| `readOnly`                                                     | 읽기 전용이 된 이유(`Problem[]`) 또는 `null`                                                                                                                              |
+| `held`, `flush()`                                              | 대기 중인 도착 수, 지금 적용(조합 중이 아닐 때). 닫기 전에 부릅니다                                                                                                       |
+| `receive(update)`, `remoteArrived()`                           | `remote` 없이 넣기, 도착 알림                                                                                                                                             |
+| `find(words)`                                                  | 단어를 표시하고 첫 곳을 보여 줍니다. `{ at, count }`(지금 몇 번째인지, 모두 몇 곳인지. 없으면 0)를 돌려줍니다. 빈 배열이면 찾기를 끝냅니다                                |
+| `findNext(dir)`                                                | 다음(`1`, 기본)이나 이전(`-1`) 곳을 보여 주고 `{ at, count }`를 돌려줍니다. 끝에서 처음으로 돕니다. 커서와 초점은 그대로입니다. 지금 곳의 색은 `--rcm-note-found-current` |
+| `addPhotos(files)`, `pendingUploads()`, `whenUploadsSettled()` | 사진                                                                                                                                                                      |
+| `refreshImages()`                                              | 기기에 없던 사진이 도착했을 때                                                                                                                                            |
+| `imageSources()`                                               | 노트의 사진 `src` 목록                                                                                                                                                    |
+| `focusEnd()`, `destroy()`                                      |                                                                                                                                                                           |
 
 ## 옵션
 
-| 옵션 | 설명 |
-| -- | -- |
-| `readOnly` | 보여주기만 하고 절대 쓰지 않습니다(최근 삭제 노트) |
-| `isReadOnly()` | 원격 적용 뒤마다 묻습니다 |
-| `resolveAsset(src)` | 사진 주소. 주면 **모든** `src`가 여기를 거치고, 없으면 `null`·`undefined`를 돌려주고 나중에 `refreshImages()` |
-| `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게) |
-| `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
-| `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
-| `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |
-| `autoLink` | `links`와 함께 켭니다(기본 끔, 노트를 열 때 읽습니다). 주소 뒤에 띄어쓰기나 줄바꿈을 치거나 주소를 붙여 넣으면 링크가 됩니다. 아래 "자동 링크" |
-| `onState`, `onReadOnly`, `onApplied`, `onUploadError`, `onPendingUploadsChange` | 알림 |
-| `clock`, `android`, `props` | 테스트·환경 |
+| 옵션                                                                            | 설명                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `readOnly`                                                                      | 보여주기만 하고 절대 쓰지 않습니다(최근 삭제 노트)                                                                                                                                   |
+| `isReadOnly()`                                                                  | 원격 적용 뒤마다 묻습니다                                                                                                                                                            |
+| `resolveAsset(src)`                                                             | 사진 주소. 주면 **모든** `src`가 여기를 거치고, 없으면 `null`·`undefined`를 돌려주고 나중에 `refreshImages()`                                                                        |
+| `uploadImage(file, ctx)`                                                        | 고르기·붙여넣기·끌어다 놓기. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게)                                                                                              |
+| `onImage(src)`                                                                  | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
+| `isImageSrc(src)`                                                               | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID)                                                                                                                              |
+| `links`                                                                         | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다                                                                              |
+| `autoLink`                                                                      | `links`와 함께 켭니다(기본 끔, 노트를 열 때 읽습니다). 주소 뒤에 띄어쓰기나 줄바꿈을 치거나 주소를 붙여 넣으면 링크가 됩니다. 아래 "자동 링크"                                       |
+| `onState`, `onReadOnly`, `onApplied`, `onUploadError`, `onPendingUploadsChange` | 알림                                                                                                                                                                                 |
+| `clock`, `android`, `props`                                                     | 테스트·환경                                                                                                                                                                          |
 
 `<NoteEditor>`에는 더해 `labels`, `toolbar`(`'auto'` 기본: 마우스에서) · `toolbarItems` · `toolbarSticky` · `toolbarContainer`, `keyboardBar`(`'auto'` 기본: 터치에서) · `keyboardBarItems`, `selectionMenu`, `find`, `editorProps`, `onNote`, `className`, `minHeight`가 있습니다.
 
@@ -143,6 +144,10 @@ const [header, setHeader] = useState<HTMLElement | null>(null);
 - 바로 뒤의 실행 취소 한 번은 링크만 풉니다. 그렇게 풀었거나 링크 제거로 푼 주소는 노트가 열려 있는 동안 다시 링크로 바꾸지 않습니다.
 - 조합 중에는 기다렸다가 끝난 뒤 바꿉니다.
 - 다른 기기에서 온 글, 열 때 이미 있던 글, 노트에서 복사해 붙인 글은 건드리지 않습니다.
+
+## 붙여넣기
+
+다른 앱의 HTML은 노트의 줄로 바꿉니다. `<br>`과, `<pre>`처럼 공백을 살리는 글의 줄바꿈은 새 줄이 됩니다. 표의 칸은 글 한 줄만 담으므로 칸 안의 문단과 줄바꿈은 띄어쓰기로 잇습니다. 표 안에 표가 있거나 한 칸짜리 표에 여러 줄이 있으면 화면 배치용으로 보고 줄로 풉니다. 표의 칸에 붙인 글은 한 줄로 잇습니다.
 
 ## 남는 손실
 

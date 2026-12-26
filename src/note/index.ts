@@ -2,7 +2,7 @@
 export { NoteEditor } from './NoteEditor';
 export type { NoteEditorProps } from './NoteEditor';
 export { openNote, MAX_HOLD_MS, PASTE_SETTLE_MS, QUIET_MS, REST_MS } from './note';
-export type { Clock, NoteHandle, NoteOptions, Remote } from './note';
+export type { Clock, NoteHandle, NoteMatch, NoteOptions, Remote } from './note';
 export {
   commands,
   clearFormat,

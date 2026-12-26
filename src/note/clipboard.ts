@@ -86,12 +86,16 @@ function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
 
     // An item may hold several blocks and further lists; each block becomes a line.
     const groups: Node[][] = [];
+    const spaced = new Set<Node[]>();
     const nested: HTMLElement[] = [];
     let inline: Node[] | null = null;
     for (const child of [...item.childNodes]) {
       if (isList(child)) nested.push(child as HTMLElement);
-      else if (BLOCK.test(child.nodeName)) groups.push([...child.childNodes]);
-      else if (inline) inline.push(child);
+      else if (BLOCK.test(child.nodeName)) {
+        const group = [...child.childNodes];
+        groups.push(group);
+        if (child.nodeName === 'PRE') spaced.add(group);
+      } else if (inline) inline.push(child);
       else if (child.textContent?.trim() || child.nodeType === 1) groups.push((inline = [child]));
       if (isList(child) || BLOCK.test(child.nodeName)) inline = null;
     }
@@ -100,6 +104,7 @@ function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
       const line = page.createElement('div');
       const own = i === 0 ? attrs : { ...attrs, kind: 'body' as const, checked: false };
       for (const [name, value] of Object.entries(lineDataset(own))) line.setAttribute(name, value);
+      if (spaced.has(group)) line.style.whiteSpace = 'pre';
       line.append(...group);
       out.push(line);
     });
@@ -110,8 +115,13 @@ function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
 export function flattenLists(html: string): string {
   // Left alone without lists: reparsing would drop bare table rows.
   if (!/<(ul|ol)\b/i.test(html)) return html;
-  const page = new DOMParser().parseFromString(html, 'text/html');
-  const lists = [...page.body.querySelectorAll<HTMLElement>('ul, ol')].filter(
+  const { body } = new DOMParser().parseFromString(html, 'text/html');
+  flattenListsIn(body);
+  return body.innerHTML;
+}
+
+export function flattenListsIn(body: HTMLElement): void {
+  const lists = [...body.querySelectorAll<HTMLElement>('ul, ol')].filter(
     (l) => !l.parentElement!.closest('ul, ol'),
   );
   for (const list of lists) {
@@ -123,7 +133,6 @@ export function flattenLists(html: string): string {
     if (slice) out[0]?.setAttribute('data-pm-slice', slice);
     list.replaceWith(...out);
   }
-  return page.body.innerHTML;
 }
 
 /** Plain text keeps its line breaks, empty lines included. */

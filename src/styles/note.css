@@ -183,6 +183,9 @@
   color: var(--rcm-note-found-ink, inherit);
   border-radius: 2px;
 }
+.rcm-note .found--current {
+  background: var(--rcm-note-found-current, #ffb84d);
+}
 .rcm-note .ProseMirror-gapcursor {
   display: none;
   pointer-events: none;
