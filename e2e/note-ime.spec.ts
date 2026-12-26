@@ -179,3 +179,45 @@ test('opens a menu above the keyboard bar without leaving the note', async ({ br
   expect(await lines(page)).toEqual(['heading:첫']);
   await context.close();
 });
+
+test('opens a menu under its button in a blurred header of the host', async ({ page }) => {
+  await page.goto('/note.html?header');
+  await page.locator('.rcm-note .ProseMirror').click();
+  await tool(page, 'format');
+  const button = (await page.getByTestId('rcm-toolbar-format').boundingBox())!;
+  const menu = (await page.getByTestId('rcm-toolbar-format-menu').boundingBox())!;
+  expect(Math.abs(menu.x - button.x)).toBeLessThan(1);
+  expect(menu.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(menu.y).toBeLessThan(button.y + button.height + 12);
+});
+
+test('moves the keyboard bar when the layout viewport changes without an event', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  // The bar hears nothing: only its own measuring can move it.
+  await page.addInitScript(() => {
+    const stop = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('resize', stop, true);
+    window.visualViewport!.addEventListener('resize', stop, true);
+    window.visualViewport!.addEventListener('scroll', stop, true);
+    let inset = 100;
+    const vv = window.visualViewport!;
+    Object.defineProperty(vv, 'height', { get: () => window.innerHeight - inset });
+    (window as unknown as { setInset(n: number): void }).setInset = (n) => void (inset = n);
+  });
+  await page.goto('/note.html');
+  const set = (n: number) =>
+    page.evaluate((v) => (window as unknown as { setInset(n: number): void }).setInset(v), n);
+  await set(200);
+  await page.locator('.rcm-note .ProseMirror').tap();
+  const bar = page.getByTestId('rcm-keyboard-bar');
+  // Measured when it appears, not when the note was opened.
+  await expect(bar).toHaveCSS('bottom', '200px');
+  await set(0);
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: size.height - 120 });
+  await expect(bar).toHaveCSS('bottom', '0px');
+  await context.close();
+});

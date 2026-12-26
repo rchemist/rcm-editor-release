@@ -23,7 +23,7 @@ import {
 } from '../upload/pipeline';
 import type { RcmUploader, UploadErrorHandler } from '../upload/types';
 import { noteLink, stripLinks } from './link';
-import { hasOfficeMarks, loadCleaner, type Cleaner } from './paste';
+import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner } from './paste';
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { flattenLists } from './clipboard';
 import { AFTER_REMOTE, createEditor } from './editor';
@@ -284,9 +284,16 @@ export function openNote(
   let timer: unknown;
   let view: EditorView;
   let cleaner: Cleaner | undefined;
-  void loadCleaner().then(
-    (loaded) => (cleaner = loaded),
-    () => {},
+  const cleanerTimer = clock.set(
+    () =>
+      whenIdle(() => {
+        if (cleaner || view.isDestroyed || !view.editable) return;
+        void loadCleaner().then(
+          (loaded) => (cleaner = loaded),
+          () => {},
+        );
+      }),
+    CLEANER_DELAY_MS,
   );
 
   const listeners = new Map<BarEditorEvent, Set<() => void>>();
@@ -759,6 +766,7 @@ export function openNote(
       order.applied();
       for (const type of watched) view.dom.removeEventListener(type, watch, true);
       destroyUploads(storage);
+      clock.clear(cleanerTimer);
       view.destroy();
     },
   };

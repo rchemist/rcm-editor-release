@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import type { Editor } from '@tiptap/core';
 import type {} from '@tiptap/starter-kit';
@@ -38,6 +38,8 @@ export interface MemoBarItem<E extends BarEditor = Editor> {
    * way the platform writes it; it binds nothing.
    */
   shortcut?: string;
+  /** Added to the item's button, and to its entry in a menu. */
+  className?: string;
   /** Draws the button itself, e.g. one that opens a menu. `run` is then not called by the bar. */
   render?(slot: MemoBarSlot<E>): ReactNode;
   /** What `render` shows: with a bar that re-renders on changes only, a new value re-renders it. */
@@ -55,7 +57,7 @@ export function barButton<E extends BarEditor>(
   const title = item.title ?? item.label;
   const button = {
     type: 'button' as const,
-    className: 'rcm-memo-btn',
+    className: item.className ? `rcm-memo-btn ${item.className}` : 'rcm-memo-btn',
     'data-testid': `${bar.prefix}-${item.id}`,
     'aria-label': item.label,
     'aria-keyshortcuts': shortcut?.aria,
@@ -284,8 +286,35 @@ export function KeyboardBar<E extends BarEditor = Editor>({
 
   const visible = focused && editor.isEditable && (mode === 'always' || coarse);
 
+  // The layout viewport can change without a `resize` event: measure when the bar appears, and
+  // whenever an element pinned to the viewport's edges changes size.
+  const probe = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const update = () => setBottom(keyboardInset());
+    update();
+    if (typeof ResizeObserver === 'undefined' || !probe.current) return;
+    const observer = new ResizeObserver(update);
+    observer.observe(probe.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
   return (
     <>
+      {visible && (
+        <div
+          ref={probe}
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            top: 0,
+            bottom: 0,
+            width: 0,
+            visibility: 'hidden',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {visible && (
         <div
           ref={rootRef}

@@ -34,6 +34,15 @@ const SHORTCUTS: Readonly<Record<string, string>> = {
   redo: 'Shift-Mod-z',
 };
 
+/** How an entry looks in a menu (note.css). */
+const LOOKS: Readonly<Record<string, string>> = {
+  title: 'rcm-bar-item--title',
+  heading: 'rcm-bar-item--heading',
+  bold: 'rcm-bar-item--bold',
+  italic: 'rcm-bar-item--italic',
+  deleteTable: 'rcm-bar-item--danger',
+};
+
 const kindOf = (state: EditorState) => state.selection.$from.parent.attrs.kind as Kind | undefined;
 
 function marked(state: EditorState, name: 'strong' | 'em'): boolean {
@@ -55,6 +64,7 @@ function item(
     label,
     icon,
     shortcut: SHORTCUTS[id],
+    className: LOOKS[id],
     run: (note) => {
       note.view.focus();
       command(note.view.state, note.view.dispatch, note.view);

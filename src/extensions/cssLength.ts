@@ -1,4 +1,16 @@
-import { getStyleProperty } from '@tiptap/core';
+// No tiptap import: the paste cleaner loads this file on its own.
+
+/** Last value of `property` in the `style` attribute as written (tiptap's `getStyleProperty`). */
+function getStyleProperty(element: HTMLElement, property: string): string | null {
+  const name = property.toLowerCase();
+  const declarations = (element.getAttribute('style') ?? '').split(';').reverse();
+  for (const declaration of declarations) {
+    const colon = declaration.indexOf(':');
+    if (colon >= 0 && declaration.slice(0, colon).trim().toLowerCase() === name)
+      return declaration.slice(colon + 1).trim();
+  }
+  return null;
+}
 
 /** Units the indent arithmetic understands. Other units are preserved but not stepped. */
 export type LengthUnit = 'pt' | 'px';

@@ -1,5 +1,5 @@
 // Note mode playground and e2e host. A second Y.Doc in the page stands in for another device.
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as Y from 'yjs';
 import { NoteEditor } from '@rchemist/editor/note';
@@ -45,8 +45,32 @@ const hook = (note: NoteHandle | null) => {
   };
 };
 
+/** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
+function WithHeader() {
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <header
+        ref={setHeader}
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+          margin: '0 40px',
+          backdropFilter: 'blur(8px)',
+        }}
+      />
+      <NoteEditor body={body} onNote={hook} toolbarContainer={header} />
+    </>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <NoteEditor body={body} onNote={hook} />
+    {new URLSearchParams(location.search).has('header') ? (
+      <WithHeader />
+    ) : (
+      <NoteEditor body={body} onNote={hook} />
+    )}
   </StrictMode>,
 );

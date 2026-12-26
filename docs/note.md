@@ -91,7 +91,7 @@ interface Remote {
 | `onState`, `onReadOnly`, `onApplied`, `onUploadError`, `onPendingUploadsChange` | 알림 |
 | `clock`, `android`, `props` | 테스트·환경 |
 
-`<NoteEditor>`에는 더해 `labels`, `toolbar`(`'auto'` 기본: 마우스에서) · `toolbarItems` · `toolbarSticky`, `keyboardBar`(`'auto'` 기본: 터치에서) · `keyboardBarItems`, `selectionMenu`, `find`, `editorProps`, `onNote`, `className`, `minHeight`가 있습니다.
+`<NoteEditor>`에는 더해 `labels`, `toolbar`(`'auto'` 기본: 마우스에서) · `toolbarItems` · `toolbarSticky` · `toolbarContainer`, `keyboardBar`(`'auto'` 기본: 터치에서) · `keyboardBarItems`, `selectionMenu`, `find`, `editorProps`, `onNote`, `className`, `minHeight`가 있습니다.
 
 ## 막대와 단추
 
@@ -120,7 +120,17 @@ const l = resolveNoteLabels(myLabels);
 - 누르면 초점이 노트에 남아 화면 자판이 닫히지 않습니다. 키보드로는 Enter·Space·↓로 열고, ↑·↓·Home·End로 옮기고, Esc로 닫습니다. 다른 곳을 누르거나 글을 치면 닫힙니다.
 - `isActive`가 있는 항목은 켜졌을 때 표시됩니다. 안의 항목이 모두 숨으면 단추도 숨습니다.
 - 항목의 `title`은 도움말(기본값 `label`), `shortcut`은 `Shift-Mod-t` 같은 ProseMirror 키 이름입니다. 도움말과 메뉴에 그 기기의 표기(`⇧⌘T`, `Ctrl+Shift+T`)로 보여주기만 하고 키를 묶지는 않습니다. 기본 항목에는 들어 있습니다.
+- 항목의 `className`은 막대의 단추와 메뉴의 항목에 붙습니다. `rcm-bar-item--title`·`--heading`·`--bold`·`--italic`·`--danger`가 준비돼 있고 기본 항목이 씁니다(제목은 크게, 표 삭제는 `--rcm-editor-color-danger` 색). 예: `{ ...noteBarItems.deleteRow(l), className: 'rcm-bar-item--danger' }`.
 - 테스트 ID는 막대의 `rcm-toolbar-<id>`·`rcm-bar-<id>`이고, 열린 메뉴는 뒤에 `-menu`가 붙습니다.
+
+도구 막대를 앱의 머리줄처럼 노트 밖에 두려면 `toolbarContainer`에 요소를 줍니다. 동작은 노트 위에 있을 때와 같고, 읽기 전용이면 사라집니다. `null`은 요소가 아직 없다는 뜻이라 막대를 그리지 않고, 주지 않으면(`undefined`) 노트 위에 그립니다. 막대의 바깥 여백·밑줄·배경은 없앱니다. 머리줄에 `overflow: hidden`을 주면 메뉴가 잘립니다.
+
+```tsx
+const [header, setHeader] = useState<HTMLElement | null>(null);
+
+<header ref={setHeader} />
+<NoteEditor body={body} toolbarContainer={header} />
+```
 
 단축키: `⌘/Ctrl+B·I`, `⇧⌘T`(제목)·`H`(소제목)·`B`(본문)·`7`(글머리)·`9`(번호)·`L`(체크)·`U`(체크 표시), `⌥⌘T`(표)·방향키(행·열), `⌘[`·`]`(들여쓰기), Tab, `⇧⌘A`(사진). 줄 처음의 `- `, `1. `, `[] `는 목록이 됩니다.
 

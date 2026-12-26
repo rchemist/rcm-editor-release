@@ -2,7 +2,7 @@
 // adds per-source mapping on top: Word/HWP clipboard class rules inlined, `mso-*`
 // declarations mapped to the schema property they carry, Google Docs' wrapper stripped.
 import type { Schema } from '@tiptap/pm/model';
-import { parseImageAlign } from '../extensions/image';
+import { parseImageAlign } from '../extensions/imageAlign';
 import { parsePxInt } from '../extensions/cssLength';
 import { RAW_HTML_ATTR, rawHtmlPlaceholder } from '../extensions/rawHtmlAttr';
 import { DEFAULT_IFRAME_HOSTS, isAllowedIframeSrc } from '../html/policy';

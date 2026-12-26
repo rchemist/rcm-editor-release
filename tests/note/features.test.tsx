@@ -16,6 +16,7 @@ import {
   type MemoBarItem,
   type NoteHandle,
 } from '../../src/note';
+import { CLEANER_DELAY_MS } from '../../src/note/paste';
 import { after as at, BODY, copyOf, cursor, noteDoc, open, texts, typeAfter } from './helpers';
 
 afterEach(() => {
@@ -107,20 +108,31 @@ describe('links', () => {
 });
 
 describe('pasted HTML', () => {
+  const item = (text: string) =>
+    `<p class="MsoListParagraph" style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">·<span style="font:7pt Times">&nbsp;&nbsp;</span></span>${text}<o:p></o:p></p>`;
+  const WORD_LIST = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body>${item('하나')}${item('둘')}</body></html>`;
+
   it('cleans Word lists and junk into lines', async () => {
-    const { note } = open(noteDoc(1, ''));
+    const { note, clock } = open(noteDoc(1, ''));
+    clock.advance(CLEANER_DELAY_MS);
     await import('../../src/paste/normalize');
     await act(async () => {});
-    const item = (text: string) =>
-      `<p class="MsoListParagraph" style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">·<span style="font:7pt Times">&nbsp;&nbsp;</span></span>${text}<o:p></o:p></p>`;
-    paste(
-      note,
-      `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body>${item('하나')}${item('둘')}</body></html>`,
-    );
+    paste(note, WORD_LIST);
     expect(note.view.state.doc.content.content.map((n) => [n.attrs.kind, n.textContent])).toEqual([
       ['bullet', '하나'],
       ['bullet', '둘'],
     ]);
+  });
+
+  it('cleans a Word paste that comes before the cleaner was fetched', async () => {
+    const { note, view } = open(noteDoc(1, ''));
+    const event = Object.assign(new Event('paste', { cancelable: true, bubbles: true }), {
+      clipboardData: { getData: (kind: string) => (kind === 'text/html' ? WORD_LIST : '하나 둘') },
+    });
+    view.dom.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(texts(view)).toEqual(['하나', '둘']));
+    expect(note.view.state.doc.firstChild!.attrs.kind).toBe('bullet');
   });
 
   it('keeps host pictures and drops pictures from elsewhere', () => {
@@ -335,6 +347,39 @@ describe('<NoteEditor>', () => {
   });
 });
 
+describe('a toolbar in an element of the host', () => {
+  const view = (doc: Y.Doc, container: HTMLElement | null, readOnly = false) => (
+    <NoteEditor
+      body={doc.getXmlFragment(BODY)}
+      toolbar="always"
+      keyboardBar={false}
+      toolbarContainer={container}
+      readOnly={readOnly}
+    />
+  );
+
+  it('is drawn there, works, and goes away for a read-only note', async () => {
+    const doc = noteDoc(1, '글');
+    const header = document.body.appendChild(document.createElement('header'));
+    const { container, rerender } = render(view(doc, null));
+    expect(screen.queryByTestId('rcm-memo-toolbar')).toBeNull();
+    rerender(view(doc, header));
+    const bar = screen.getByTestId('rcm-memo-toolbar');
+    expect(header.contains(bar)).toBe(true);
+    expect(container.contains(bar)).toBe(false);
+    const button = screen.getByTestId('rcm-toolbar-format');
+    button.focus();
+    fireEvent.keyDown(button, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByTestId('rcm-toolbar-checklist'));
+    await act(async () => void fireEvent.click(document.activeElement!));
+    expect(body(doc)).toContain('kind="check"');
+    fireEvent.click(button);
+    expect(header.contains(screen.getByTestId('rcm-toolbar-format-menu'))).toBe(true);
+    rerender(view(doc, header, true));
+    expect(screen.queryByTestId('rcm-memo-toolbar')).toBeNull();
+  });
+});
+
 describe('a menu of bar items', () => {
   const mount = (
     items: (note: typeof noteBarItems) => MemoBarItem<NoteHandle>[],
@@ -427,6 +472,17 @@ describe('a menu of bar items', () => {
     expect(menu('rcm-toolbar-tableMenu')).toBeNull();
     await act(async () => void commands.title(note.view.state, note.view.dispatch));
     expect(get('rcm-toolbar-mine').textContent).toContain('title');
+  });
+
+  it('puts the class of an item on its button and on its entry', () => {
+    const mine = { className: 'mine' };
+    mount((b) => [
+      { ...b.undo(labels), ...mine },
+      noteBarMenu({ id: 'm', label: 'L', items: [{ ...b.heading(labels), ...mine }] }),
+    ]);
+    fireEvent.click(get('rcm-toolbar-m'));
+    expect(get('rcm-toolbar-undo').classList).toContain('mine');
+    expect(get('rcm-toolbar-heading').classList).toContain('mine');
   });
 
   it('shows a given tooltip and shortcut', () => {

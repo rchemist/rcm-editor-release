@@ -293,3 +293,43 @@
     display: none;
   }
 }
+:root {
+  --rcm-editor-color-danger: #dc2626;
+}
+[data-theme='dark'] {
+  --rcm-editor-color-danger: #f87171;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --rcm-editor-color-danger: #f87171;
+  }
+}
+.rcm-note .rcm-bar-item--danger {
+  color: var(--rcm-editor-color-danger);
+}
+.rcm-note .rcm-bar-menu__item.rcm-bar-item--title {
+  font-size: 1.375em;
+  font-weight: 700;
+}
+.rcm-note .rcm-bar-menu__item.rcm-bar-item--heading {
+  font-size: 1.15em;
+  font-weight: 700;
+}
+.rcm-note .rcm-bar-menu__item.rcm-bar-item--bold {
+  font-weight: 700;
+}
+.rcm-note .rcm-bar-menu__item.rcm-bar-item--italic .rcm-bar-menu__label {
+  font-style: italic;
+}
+.rcm-note .rcm-bar-menu__shortcut {
+  font-size: var(--rcm-editor-font-size);
+  font-weight: 400;
+}
+
+/* --- the toolbar inside an element of the host (`toolbarContainer`) --- */
+.rcm-note-toolbar .rcm-memo-toolbar {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

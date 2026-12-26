@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import type { CSSProperties, ForwardedRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { LinkTarget } from '../memo/barEditor';
 import { FileChooser, chooseFiles } from '../memo/barHost';
 import { barStates, KeyboardBar, type MemoBarItem } from '../memo/KeyboardBar';
@@ -28,6 +29,11 @@ export interface NoteEditorProps extends Omit<
   toolbar?: false | 'auto' | 'always';
   toolbarItems?: readonly MemoBarItem<NoteHandle>[];
   toolbarSticky?: boolean;
+  /**
+   * Draws the toolbar inside this element, e.g. the app's header, instead of above the note.
+   * `null`: the element is not there yet, so there is no toolbar.
+   */
+  toolbarContainer?: HTMLElement | null;
   /** Buttons above the on-screen keyboard (default `'auto'`: coarse pointers). */
   keyboardBar?: 'auto' | 'always' | false;
   keyboardBarItems?: readonly MemoBarItem<NoteHandle>[];
@@ -64,6 +70,7 @@ function NoteBars({
   props: NoteEditorProps;
 }) {
   const { toolbar = 'auto', keyboardBar = 'auto', selectionMenu = true } = props;
+  const container = props.toolbarContainer;
   const link = note.link ?? NO_LINK;
   const menu = noteSelectionItems(labels);
 
@@ -79,19 +86,25 @@ function NoteBars({
     return () => note.view.dom.removeEventListener('keydown', key);
   }, [note]);
 
+  const bar = toolbar !== false && (
+    <MemoToolbar
+      editor={note}
+      labels={labels}
+      mode={toolbar}
+      items={props.toolbarItems ?? noteToolbarItems(labels)}
+      link={link}
+      sticky={props.toolbarSticky ?? false}
+      lazy
+    />
+  );
+
   return (
     <>
-      {toolbar !== false && (
-        <MemoToolbar
-          editor={note}
-          labels={labels}
-          mode={toolbar}
-          items={props.toolbarItems ?? noteToolbarItems(labels)}
-          link={link}
-          sticky={props.toolbarSticky ?? false}
-          lazy
-        />
-      )}
+      {container === undefined
+        ? bar
+        : container &&
+          bar &&
+          createPortal(<div className="rcm-memo rcm-note rcm-note-toolbar">{bar}</div>, container)}
       {selectionMenu && (
         <SelectionShell
           editor={note}

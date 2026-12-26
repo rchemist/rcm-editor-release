@@ -15,6 +15,8 @@ export interface NoteBarMenuOptions {
   icon?: ReactNode;
   /** Tooltip of the opening button (default: `label`). */
   title?: string;
+  /** Added to the opening button. */
+  className?: string;
   /** The entries. An entry with `isActive` shows a check mark while active. */
   items: readonly Item[];
   /** Text shown on the opening button, e.g. the style of the current line. */
@@ -32,6 +34,7 @@ export function noteBarMenu(options: NoteBarMenuOptions): Item {
     label: options.label,
     icon: options.icon,
     title: options.title,
+    className: options.className,
     run: () => {},
     isHidden: (note) => (options.isHidden?.(note) ?? false) || shown(note).length === 0,
     isDisabled: (note) => shown(note).every((item) => item.isDisabled?.(note) ?? false),
@@ -56,9 +59,14 @@ function place(box: HTMLElement, opener: HTMLElement, preferAbove: boolean) {
   const up = preferAbove ? full <= above || above >= below : full > below && above > below;
   const room = Math.max(0, up ? above : below);
   const left = Math.max(minX + GAP, Math.min(at.left, maxX - box.offsetWidth - GAP));
+  const top = up ? at.top - GAP - Math.min(full, room) : at.bottom + GAP;
   box.style.maxHeight = `${room}px`;
   box.style.left = `${left}px`;
-  box.style.top = `${up ? at.top - GAP - Math.min(full, room) : at.bottom + GAP}px`;
+  box.style.top = `${top}px`;
+  // An ancestor with a filter or a transform moves the origin of `position: fixed`.
+  const placed = box.getBoundingClientRect();
+  box.style.left = `${2 * left - placed.left}px`;
+  box.style.top = `${2 * top - placed.top}px`;
 }
 
 /** Focuses the active entry, or the first. */
@@ -204,7 +212,7 @@ function BarMenu({
               <button
                 key={item.id}
                 type="button"
-                className="rcm-bar-menu__item"
+                className={`rcm-bar-menu__item ${item.className ?? ''}`.trim()}
                 role={item.isActive ? 'menuitemcheckbox' : 'menuitem'}
                 aria-checked={item.isActive?.(note)}
                 aria-keyshortcuts={item.shortcut && describeShortcut(item.shortcut).aria}
