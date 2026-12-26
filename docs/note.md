@@ -30,7 +30,7 @@ const ref = useRef<NoteHandle>(null);
 />;
 ```
 
-`body`가 바뀌면 다른 노트를 엽니다. `remote`, `links`, `editorProps`, 사진 자리에 보이는 문구는 노트를 열 때 읽고, `uploadImage`·`resolveAsset`·`isImageSrc`는 열 때 있었는지만 봅니다. 콜백은 부를 때마다 최신 것을 씁니다. React 없이 쓰려면 `openNote(element, body, options)`가 같은 `NoteHandle`을 돌려줍니다.
+`body`가 바뀌면 다른 노트를 엽니다. `remote`, `links`, `editorProps`, 사진 자리에 보이는 문구는 노트를 열 때 읽고, `uploadImage`·`resolveAsset`·`isImageSrc`·`onFilesRejected`는 열 때 있었는지만 봅니다. 콜백은 부를 때마다 최신 것을 씁니다. React 없이 쓰려면 `openNote(element, body, options)`가 같은 `NoteHandle`을 돌려줍니다.
 
 `note.css`는 `styles.css`와 별개입니다. 색·글꼴은 `--rcm-editor-*` 변수로 바꿉니다.
 
@@ -86,7 +86,8 @@ interface Remote {
 | `readOnly` | 보여주기만 하고 절대 쓰지 않습니다(최근 삭제 노트) |
 | `isReadOnly()` | 원격 적용 뒤마다 묻습니다 |
 | `resolveAsset(src)` | 사진 주소. 주면 **모든** `src`가 여기를 거치고, 없으면 `null`·`undefined`를 돌려주고 나중에 `refreshImages()` |
-| `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게) |
+| `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게). `file.type`은 늘 `image/`로 시작합니다. 기기가 종류를 알려 주지 않은 파일(빈 값, `application/octet-stream`. 예: Windows의 HEIC)은 이름의 확장자로 사진인지 보고, 그 종류를 붙여 넘깁니다 |
+| `onFilesRejected(files)` | 고르기·붙여넣기·끌어다 놓기로 들어온 파일 중 사진이 아니어서 받지 않은 것. 함께 온 사진은 올라갑니다. 글과 함께 붙여 넣어 글만 들어갈 때와 `uploadImage`가 없을 때는 부르지 않습니다. 주면 사진이 아닌 파일을 노트에 끌어다 놓아도 브라우저가 그 파일을 열지 않습니다 |
 | `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
 | `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |

@@ -25,6 +25,9 @@ declare global {
       xml(): string;
       /** `?comments`: the ids of the last press on a mark. */
       pressed?: string[];
+      /** `?files`: what the uploader got, and the names of the files that were not taken. */
+      uploaded: { name: string; type: string }[];
+      rejected: string[];
     };
   }
 }
@@ -50,6 +53,8 @@ const hook = (note: NoteHandle | null) => {
       ytext.insert(atStart ? 0 : ytext.length, text);
     },
     xml: () => body.toString(),
+    uploaded: [],
+    rejected: [],
   };
 };
 
@@ -83,6 +88,21 @@ function WithComments() {
     />
   );
 }
+
+/** `?files`: an uploader that stores nothing, and a host that is told what is no picture. */
+const WithFiles = () => (
+  <NoteEditor
+    body={body}
+    onNote={hook}
+    uploadImage={async ({ name, type }) => {
+      const { uploaded } = window.__rcmNote!;
+      uploaded.push({ name, type });
+      return `picture${uploaded.length}`;
+    }}
+    resolveAsset={() => null}
+    onFilesRejected={(files) => void window.__rcmNote!.rejected.push(...files.map((f) => f.name))}
+  />
+);
 
 /** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
 function WithHeader() {
@@ -119,6 +139,8 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {query.has('comments') ? (
       <WithComments />
+    ) : query.has('files') ? (
+      <WithFiles />
     ) : query.has('header') ? (
       <WithHeader />
     ) : (

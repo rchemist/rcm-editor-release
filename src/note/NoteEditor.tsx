@@ -202,6 +202,9 @@ export const NoteEditor = forwardRef(function NoteEditor(
       ...(first.isImageSrc
         ? { isImageSrc: (src) => latest.current.isImageSrc?.(src) ?? false }
         : {}),
+      ...(first.onFilesRejected
+        ? { onFilesRejected: (files) => latest.current.onFilesRejected?.(files) }
+        : {}),
       onUploadError: (error, file) => latest.current.onUploadError?.(error, file),
       onPendingUploadsChange: (count) => latest.current.onPendingUploadsChange?.(count),
       onImage: (src) => latest.current.onImage?.(src),

@@ -36,6 +36,7 @@ import {
   type NoteMarkState,
   type NoteSelectionRange,
 } from './marks';
+import { sortFiles } from './pictures';
 import { nodes, schema } from './schema';
 
 export interface Clock {
@@ -86,6 +87,11 @@ export interface NoteOptions {
   /** Stores a picked, pasted or dropped picture and returns its id. Without it files are ignored. */
   uploadImage?: RcmUploader;
   onUploadError?: UploadErrorHandler;
+  /**
+   * With `uploadImage`: files chosen, pasted or dropped here that are no pictures, so that the user can
+   * be told. Pictures that came with them are uploaded. Not called when text is pasted in their place.
+   */
+  onFilesRejected?: (files: File[]) => void;
   /** Number of uploads still shown as placeholders (uploading or failed). */
   onPendingUploadsChange?: (count: number) => void;
   uploadLabels?: Partial<UploadLabels>;
@@ -324,7 +330,10 @@ export interface NoteHandle extends BarEditor {
    * the one named `src`. Pictures that are shown stay as they are.
    */
   refreshImages(src?: string): void;
-  /** Uploads pictures; false when none was accepted. */
+  /**
+   * Uploads pictures; false when none was accepted. A file without a type counts by the ending of its
+   * name. The others go to `onFilesRejected`.
+   */
   addPhotos(files: readonly File[] | FileList): boolean;
   pendingUploads(): number;
   whenUploadsSettled(): Promise<void>;
@@ -504,12 +513,15 @@ export function openNote(
 
   function addPhotos(files: readonly File[] | FileList, at?: number): boolean {
     if (!options.uploadImage || !view.editable) return false;
-    const list = [...files].filter((file) => file.type.startsWith('image/'));
+    const { pictures, others } = sortFiles(files);
     const tr = view.state.tr;
-    if (!uploads.add(tr, view.state, list, at === undefined ? undefined : { at })) return false;
-    askedIn = view.state.selection.$from.parent;
-    view.dispatch(tr);
-    return true;
+    const added = uploads.add(tr, view.state, pictures, at === undefined ? undefined : { at });
+    if (added) {
+      askedIn = view.state.selection.$from.parent;
+      view.dispatch(tr);
+    }
+    if (others.length) options.onFilesRejected?.(others);
+    return added;
   }
 
   /** Where something is being dropped, which is not where the cursor is. */
@@ -566,8 +578,17 @@ export function openNote(
     editor.focus();
   }
 
-  const pictures = (list: FileList | undefined) =>
-    [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+  /**
+   * Files of a paste or drop to take in place of its text: when there is a picture among them, or when
+   * there is nothing else and the host wants to know what it cannot have.
+   */
+  const filesOf = (data: DataTransfer | null): File[] => {
+    if (!options.uploadImage || !data?.files?.length) return [];
+    const files = [...data.files];
+    if (sortFiles(files).pictures.length) return files;
+    const alone = !data.getData('text/html') && !data.getData('text/plain');
+    return alone && view.editable && options.onFilesRejected ? files : [];
+  };
 
   /** A paste or drop is on its way into the note. */
   let transferring = false;
@@ -599,7 +620,7 @@ export function openNote(
           if (!data) return false;
           const html = data.getData('text/html');
           const text = data.getData('text/plain');
-          const files = options.uploadImage && !text ? pictures(data.files) : [];
+          const files = text ? [] : filesOf(data);
           if (!files.length && !cleaner && html && hasOfficeMarks(html)) {
             // The cleaner is still loading: paste once it is here.
             event.preventDefault();
@@ -620,7 +641,7 @@ export function openNote(
           return true;
         },
         drop(editor, event) {
-          const files = options.uploadImage ? pictures(event.dataTransfer?.files) : [];
+          const files = filesOf(event.dataTransfer);
           const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
           droppedAt = files.length ? null : (at?.pos ?? null);
           if (!files.length) return false;

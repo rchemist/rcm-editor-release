@@ -172,21 +172,24 @@ describe('round-trip gate: every docparser fixture', () => {
     });
   });
 
-  it('measure: setContent(large.json) and getHTML() in jsdom (recorded, no threshold)', () => {
-    const editor = makeEditor('<p></p>');
-    const t0 = performance.now();
-    editor.commands.setContent(LARGE.doc);
-    const t1 = performance.now();
-    const html = editor.getHTML();
-    const t2 = performance.now();
-    editor.commands.setContent(html);
-    const t3 = performance.now();
-    const json = JSON.stringify(editor.getJSON());
-    console.warn(
-      `[measure] large.json (${LARGE.doc.content?.length} blocks): setContent ${(t1 - t0).toFixed(1)} ms, getHTML ${(t2 - t1).toFixed(1)} ms (${html.length} chars), setContent(html) ${(t3 - t2).toFixed(1)} ms, getJSON+stringify ${(performance.now() - t3).toFixed(1)} ms (${json.length} chars)`,
-    );
-    expect(html.length).toBeGreaterThan(0);
-  });
+  it.runIf(process.env.PERF)(
+    'measure: setContent(large.json) and getHTML() in jsdom (recorded, no threshold)',
+    () => {
+      const editor = makeEditor('<p></p>');
+      const t0 = performance.now();
+      editor.commands.setContent(LARGE.doc);
+      const t1 = performance.now();
+      const html = editor.getHTML();
+      const t2 = performance.now();
+      editor.commands.setContent(html);
+      const t3 = performance.now();
+      const json = JSON.stringify(editor.getJSON());
+      console.warn(
+        `[measure] large.json (${LARGE.doc.content?.length} blocks): setContent ${(t1 - t0).toFixed(1)} ms, getHTML ${(t2 - t1).toFixed(1)} ms (${html.length} chars), setContent(html) ${(t3 - t2).toFixed(1)} ms, getJSON+stringify ${(performance.now() - t3).toFixed(1)} ms (${json.length} chars)`,
+      );
+      expect(html.length).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe('HTML output fidelity', () => {

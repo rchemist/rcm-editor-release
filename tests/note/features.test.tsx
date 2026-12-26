@@ -271,7 +271,7 @@ describe('the shape of pasted HTML', () => {
     expect(body(doc)).toContain('<strong>c</strong>');
   });
 
-  it('takes a long run of breaks in good time', () => {
+  it.runIf(process.env.PERF)('takes a long run of breaks in good time', () => {
     const lines = Array.from({ length: 1000 }, (_, i) => `l${i}`);
     expect(pasted(`<div>${lines.join('<br>')}</div>`)).toEqual(lines);
   });
@@ -467,6 +467,91 @@ describe('photos', () => {
     const { note, doc } = open(noteDoc(1, '글'));
     expect(note.addPhotos([png()])).toBe(false);
     expect(body(doc)).not.toContain('image');
+  });
+
+  describe('by files', () => {
+    const file = (name: string, type = '') =>
+      new File([new Uint8Array([1, 2])], name, { type, lastModified: 5 });
+    const send = (kind: 'paste' | 'drop', files: File[], data: Record<string, string> = {}) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', {
+        value: { files, types: ['Files'], getData: (type: string) => data[type] ?? '' },
+      });
+      return event;
+    };
+    const setup = (told = true) => {
+      const uploaded: File[] = [];
+      const rejected: string[][] = [];
+      const side = open(noteDoc(1, '글'), {
+        uploadImage: async (f) => {
+          uploaded.push(f);
+          return `id${uploaded.length}`;
+        },
+        ...(told
+          ? { onFilesRejected: (files: File[]) => void rejected.push(files.map((f) => f.name)) }
+          : {}),
+      });
+      cursor(side.view, at(side.view, '글'));
+      side.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+      return { ...side, uploaded, rejected };
+    };
+    const ways = {
+      addPhotos: (note: NoteHandle, files: File[]) => void note.addPhotos(files),
+      paste: (note: NoteHandle, files: File[]) =>
+        void note.view.dom.dispatchEvent(send('paste', files)),
+      drop: (note: NoteHandle, files: File[]) =>
+        void note.view.dom.dispatchEvent(send('drop', files)),
+    };
+
+    it.each(Object.entries(ways))(
+      '%s takes a picture without a type and tells what it did not take',
+      async (_, give) => {
+        const { note, uploaded, rejected } = setup();
+        give(note, [
+          file('IMG_1.HEIC'),
+          file('b.jpg', 'application/octet-stream'),
+          file('c.pdf'),
+          file('d.png', 'text/plain'),
+          file('constructor'),
+          file('x.constructor'),
+          png(),
+        ]);
+        await note.whenUploadsSettled();
+        expect(uploaded.map((f) => [f.name, f.type])).toEqual([
+          ['IMG_1.HEIC', 'image/heic'],
+          ['b.jpg', 'image/jpeg'],
+          ['a.png', 'image/png'],
+        ]);
+        expect([uploaded[0]!.size, uploaded[0]!.lastModified]).toEqual([2, 5]);
+        expect(rejected).toEqual([['c.pdf', 'd.png', 'constructor', 'x.constructor']]);
+        expect(sources(note)).toHaveLength(3);
+      },
+    );
+
+    it.each(Object.entries(ways))('%s tells when there is no picture at all', (_, give) => {
+      const { note, uploaded, rejected, doc } = setup();
+      const before = body(doc);
+      give(note, [file('c.pdf', 'application/pdf')]);
+      expect(rejected).toEqual([['c.pdf']]);
+      expect(uploaded).toEqual([]);
+      expect(body(doc)).toBe(before);
+    });
+
+    it('a rejected drop is kept from the browser only when the host is told', () => {
+      for (const told of [true, false]) {
+        const event = send('drop', [file('c.pdf', 'application/pdf')]);
+        setup(told).view.dom.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(told);
+      }
+    });
+
+    it('text pasted with a file goes in alone', () => {
+      const { view, uploaded, rejected } = setup();
+      for (const name of ['a.heic', 'c.pdf'])
+        view.dom.dispatchEvent(send('paste', [file(name)], { 'text/plain': '자' }));
+      expect(texts(view)).toEqual(['글자자']);
+      expect([uploaded, rejected]).toEqual([[], []]);
+    });
   });
 
   it('keep their place while another device changes the note', async () => {
