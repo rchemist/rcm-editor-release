@@ -8,7 +8,7 @@ import {
 } from 'react';
 import type { CSSProperties, ForwardedRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { LinkTarget } from '../memo/barEditor';
+import { NO_LINK } from '../memo/barEditor';
 import { FileChooser, chooseFiles } from '../memo/barHost';
 import { barStates, KeyboardBar, type MemoBarItem } from '../memo/KeyboardBar';
 import { SelectionShell, selectionButton } from '../memo/SelectionShell';
@@ -49,13 +49,6 @@ export interface NoteEditorProps extends Omit<
   /** Minimum height of the editing area (number = px). */
   minHeight?: number | string;
 }
-
-const NO_LINK: LinkTarget = {
-  isLinked: () => false,
-  href: () => '',
-  apply: () => {},
-  remove: () => {},
-};
 
 /** The room a cursor keeps from the edges, so the keyboard or a bar does not cover it. */
 const ROOM = { top: 24, bottom: 48, left: 0, right: 0 };
@@ -133,6 +126,7 @@ function NoteBars({
           labels={labels}
           mode={keyboardBar}
           items={props.keyboardBarItems ?? noteKeyboardItems(labels)}
+          {...(note.link ? { link: note.link } : {})}
           lazy
         />
       )}

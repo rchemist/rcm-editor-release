@@ -221,3 +221,34 @@ test('moves the keyboard bar when the layout viewport changes without an event',
   await expect(bar).toHaveCSS('bottom', '0px');
   await context.close();
 });
+
+test('edits a link in the keyboard bar and links what is typed', async ({ browser }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  await page.goto('/note.html?links');
+  const note = page.locator('.rcm-note .ProseMirror');
+  await note.tap();
+  await page.keyboard.type('가나 https://example.com');
+  await expect(note.locator('a')).toHaveCount(0);
+  await page.keyboard.type(' ');
+  await expect(note.locator('a')).toHaveText('https://example.com');
+  const session = await context.newCDPSession(page);
+  // Composing right after the new link: the syllables and the link both stay whole.
+  await hangul(page, session, HANGEUL);
+  await expect(note).toHaveText('가나 https://example.com 한글');
+
+  await page.getByTestId('rcm-bar-link').tap();
+  const input = page.getByTestId('rcm-bar-link-input');
+  await expect(input).toBeFocused();
+  const bar = page.getByTestId('rcm-keyboard-bar');
+  const [row, all] = [(await input.boundingBox())!, (await bar.boundingBox())!];
+  expect(row.y).toBeGreaterThanOrEqual(all.y);
+  expect(row.x + row.width).toBeLessThanOrEqual(all.x + all.width);
+  await input.fill('https://example.com/b');
+  await page.getByTestId('rcm-bar-link-apply').tap();
+  await expect(note).toBeFocused();
+  await page.keyboard.type('끝');
+  await expect(note).toHaveText('가나 https://example.com 한글https://example.com/b끝');
+  await expect(note.locator('a')).toHaveCount(2);
+  await context.close();
+});

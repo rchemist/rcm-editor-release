@@ -1,6 +1,6 @@
 {
   "name": "@rchemist/editor",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": false,
   "license": "Apache-2.0",
   "description": "tiptap v3 based WYSIWYG editor for React (rchemist).",

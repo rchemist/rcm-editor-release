@@ -1,6 +1,7 @@
 // A bar button that opens a menu of other bar items. Only note mode loads it.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
+import { runFrom } from '../memo/barHost';
 import { barStates } from '../memo/KeyboardBar';
 import type { MemoBarItem, MemoBarSlot } from '../memo/KeyboardBar';
 import { describeShortcut } from '../memo/shortcut';
@@ -167,7 +168,7 @@ function BarMenu({
   const choose = (item: Item) => {
     if (box.current?.contains(document.activeElement)) opener.current?.focus();
     setOpen(false);
-    item.run(note);
+    runFrom(prefix, () => item.run(note));
   };
 
   return (

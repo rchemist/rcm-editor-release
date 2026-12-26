@@ -18,7 +18,16 @@ export interface LinkTarget {
   isLinked(): boolean;
   /** Address of the link at the selection, or `''`. */
   href(): string;
-  /** Sets or changes the link; with nothing selected the address becomes the link text. */
-  apply(href: string): void;
+  /** The full address of what was typed, or null. Without it only full addresses are taken. */
+  parse?(typed: string): string | null;
+  /** Sets or changes the link; with nothing selected what was typed becomes the link text. */
+  apply(href: string, typed?: string): void;
   remove(): void;
 }
+
+export const NO_LINK: LinkTarget = {
+  isLinked: () => false,
+  href: () => '',
+  apply: () => {},
+  remove: () => {},
+};

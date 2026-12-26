@@ -45,6 +45,10 @@ const hook = (note: NoteHandle | null) => {
   };
 };
 
+const query = new URLSearchParams(location.search);
+/** `?links`: links on, made of what is typed. */
+const links = query.has('links') ? { links: true, autoLink: true } : {};
+
 /** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
 function WithHeader() {
   const [header, setHeader] = useState<HTMLElement | null>(null);
@@ -67,10 +71,6 @@ function WithHeader() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {new URLSearchParams(location.search).has('header') ? (
-      <WithHeader />
-    ) : (
-      <NoteEditor body={body} onNote={hook} />
-    )}
+    {query.has('header') ? <WithHeader /> : <NoteEditor body={body} onNote={hook} {...links} />}
   </StrictMode>,
 );

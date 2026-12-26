@@ -25,6 +25,7 @@ import type { RcmUploader, UploadErrorHandler } from '../upload/types';
 import { noteLink, stripLinks } from './link';
 import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner } from './paste';
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
+import { autoLink } from './autoLink';
 import { flattenLists } from './clipboard';
 import { AFTER_REMOTE, createEditor } from './editor';
 import { lineLooks, waiting } from './view';
@@ -97,6 +98,12 @@ export interface NoteOptions {
    * note with one read-only.
    */
   links?: boolean;
+  /**
+   * With `links`: an address becomes a link when a space or a new line is typed after it, or when
+   * it is pasted. Undo right after takes the link away and keeps the text; that address then stays
+   * text. Nothing another device wrote is linked, nor what was there when the note was opened.
+   */
+  autoLink?: boolean;
   /** Called after every change of the editor's state. */
   onState?: () => void;
   clock?: Clock;
@@ -274,7 +281,6 @@ export function openNote(
   const remote: Remote = options.remote ?? queue;
   const order = typeBefore(doc);
   let held = 0;
-  let quiet = false;
   /** True while a change of another device is being shown. */
   let applying = false;
   let readOnly: Problem[] | null = null;
@@ -284,6 +290,7 @@ export function openNote(
   let timer: unknown;
   let view: EditorView;
   let cleaner: Cleaner | undefined;
+  let linkTimer: unknown;
   const cleanerTimer = clock.set(
     () =>
       whenIdle(() => {
@@ -303,7 +310,8 @@ export function openNote(
       view: () => ({
         update(next, previous) {
           emit('transaction');
-          if (!next.state.selection.eq(previous.selection)) emit('selectionUpdate');
+          // Moved along with another device's text it is still the same selection.
+          if (!applying && !next.state.selection.eq(previous.selection)) emit('selectionUpdate');
           options.onState?.();
         },
       }),
@@ -502,6 +510,21 @@ export function openNote(
     },
   });
 
+  /** First characters of addresses that are or were links, which are not to be linked again. */
+  const linked: Y.RelativePosition[] = [];
+  const isLinkedStart = (from: number) => {
+    const at = tie(from + 1);
+    return at !== null && linked.some((other) => Y.compareRelativePositions(at, other));
+  };
+  const rememberLink = (from: number) => {
+    const at = tie(from + 1);
+    if (at && !isLinkedStart(from)) linked.push(at);
+  };
+  const auto =
+    links && options.autoLink
+      ? autoLink({ composing: () => composing(), known: isLinkedStart, remember: rememberLink })
+      : null;
+
   const images = {
     resolveAsset: options.resolveAsset ?? null,
     missing: options.missingPhotoLabel ?? '',
@@ -522,8 +545,7 @@ export function openNote(
     view = createEditor(mount, body, {
       ...parts,
       plugins: [transfers, finder()],
-      after: [uploads.plugin(), pictureWatch(), events()],
-      quiet: () => quiet,
+      after: [uploads.plugin(), pictureWatch(), events(), ...(auto ? [auto.plugin] : [])],
     });
     shown = new Set(sources());
   } else {
@@ -541,7 +563,7 @@ export function openNote(
    * A cursor position as "after this character of this line's text", which a remote append does not
    * move. y-prosemirror's own mapping is not used: it ties an empty line's cursor to a neighbour.
    */
-  function tie(pos: number): Y.RelativePosition | null {
+  function tie(pos: number, assoc = -1): Y.RelativePosition | null {
     const $pos = view.state.doc.resolve(pos);
     if (!$pos.parent.isTextblock) return null;
     let element: Y.XmlFragment = body;
@@ -551,7 +573,7 @@ export function openNote(
     }
     const text = element?.length > 0 ? (element.get(0) as Y.XmlElement | Y.XmlText) : null;
     return text instanceof Y.XmlText
-      ? Y.createRelativePositionFromTypeIndex(text, $pos.parentOffset, -1)
+      ? Y.createRelativePositionFromTypeIndex(text, $pos.parentOffset, assoc)
       : null;
   }
 
@@ -582,8 +604,12 @@ export function openNote(
   function holdSelection() {
     const { selection } = view.state;
     if (!(selection instanceof TextSelection)) return null;
-    const anchor = tie(selection.anchor);
-    const head = tie(selection.head);
+    // The start of a range goes with the character after it: text that comes in before is not selected.
+    const { $from, empty } = selection;
+    const edge = (pos: number) =>
+      tie(pos, !empty && pos === $from.pos && $from.pos < $from.end() ? 0 : -1);
+    const anchor = edge(selection.anchor);
+    const head = edge(selection.head);
     return anchor && head ? { anchor, head } : null;
   }
 
@@ -615,19 +641,13 @@ export function openNote(
     applying = true;
     try {
       remote.apply();
+      order.applied();
+      if (options.isReadOnly?.()) return lock([], detach(doc));
+      restoreSelection(selection);
     } finally {
       applying = false;
     }
-    order.applied();
-    if (options.isReadOnly?.()) return lock([], detach(doc));
-    restoreSelection(selection);
     options.onApplied?.(before, textBeforeCursor());
-    // Two devices can between them delete every block. The line is only shown until something is typed.
-    if (view.state.doc.childCount === 0) {
-      quiet = true;
-      view.dispatch(view.state.tr.insert(0, nodes.line.create()));
-      quiet = false;
-    }
   }
 
   /** Whether what is held rewrites the line the cursor is in. */
@@ -701,6 +721,10 @@ export function openNote(
       }
     }
     if (held) schedule();
+    if (auto && (event.type === 'compositionend' || event.type === 'blur')) {
+      clock.clear(linkTimer);
+      linkTimer = clock.set(() => auto.settle(view), PASTE_SETTLE_MS);
+    }
   };
   const watched = [
     'compositionstart',
@@ -758,7 +782,7 @@ export function openNote(
       view.focus();
     },
     imageSources: sources,
-    link: links ? noteLink(() => view) : null,
+    link: links ? noteLink(() => view, rememberLink) : null,
     destroy() {
       clock.clear(timer);
       unsubscribe?.();
@@ -767,6 +791,7 @@ export function openNote(
       for (const type of watched) view.dom.removeEventListener(type, watch, true);
       destroyUploads(storage);
       clock.clear(cleanerTimer);
+      clock.clear(linkTimer);
       view.destroy();
     },
   };

@@ -6,6 +6,7 @@ import {
   EditorState,
   NodeSelection,
   Plugin,
+  Selection,
   type Command,
   type Transaction,
 } from '@tiptap/pm/state';
@@ -120,12 +121,19 @@ function tables() {
   });
 }
 
-/** A note with no block has nowhere to type. */
+/**
+ * A note with no block has nowhere to type. When undo or another device emptied it, the line is only
+ * shown until something is typed: it comes in the same update as that change, while the binding does
+ * not write.
+ */
 const neverEmpty = () =>
   new Plugin({
     appendTransaction(transactions, _before, state) {
-      const local = transactions.some((tr) => tr.docChanged && !tr.getMeta(ySyncPluginKey));
-      return local && state.doc.childCount === 0 ? state.tr.insert(0, nodes.line.create()) : null;
+      if (state.doc.childCount > 0 || !transactions.some((tr) => tr.docChanged)) return null;
+      const tr = state.tr.insert(0, nodes.line.create());
+      tr.setSelection(Selection.atStart(tr.doc));
+      const synced = transactions.find((other) => other.getMeta(ySyncPluginKey));
+      return synced ? tr.setMeta(ySyncPluginKey, synced.getMeta(ySyncPluginKey)) : tr;
     },
   });
 
@@ -148,11 +156,7 @@ function editorProps(images: ImageSource): Partial<DirectEditorProps> {
  * mere cursor move, filling in whatever the stored note leaves to defaults: opening a note would
  * then count as an edit.
  */
-function sync(
-  body: Y.XmlFragment,
-  mapping: Parameters<typeof ySyncPlugin>[1],
-  quiet: () => boolean,
-) {
+function sync(body: Y.XmlFragment, mapping: Parameters<typeof ySyncPlugin>[1]) {
   const plugin = ySyncPlugin(body, mapping);
   const start = plugin.spec.view!;
   plugin.spec.view = (view: EditorView) => {
@@ -160,7 +164,7 @@ function sync(
     return {
       ...inner,
       update(next: EditorView, previous: EditorState) {
-        if (next.state.doc !== previous.doc && !quiet()) inner.update!(next, previous);
+        if (next.state.doc !== previous.doc) inner.update!(next, previous);
       },
     };
   };
@@ -203,8 +207,6 @@ export interface EditorParts {
   /** Placed after the Y.Doc binding, so their views see it up to date. */
   after?: Plugin[];
   images: ImageSource;
-  /** True while the editor changes only what is on screen. */
-  quiet?: () => boolean;
 }
 
 export function createEditor(
@@ -219,7 +221,7 @@ export function createEditor(
     doc: doc.childCount ? doc : schema.node('doc', null, [nodes.line.create()]),
     plugins: [
       ...(parts.plugins ?? []),
-      sync(body, { mapping }, parts.quiet ?? (() => false)),
+      sync(body, { mapping }),
       yUndoPlugin(),
       textsFollowEdits(),
       neverEmpty(),

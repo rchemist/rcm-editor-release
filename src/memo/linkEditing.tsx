@@ -55,13 +55,13 @@ export function useLinkEditing(
     else openInput();
   };
   const apply = () => {
-    const next = safeHref(url);
+    const next = safeHref(target.parse?.(url.trim()) ?? url);
     if (!next) {
       setInvalid(true);
       return;
     }
     close();
-    target.apply(next);
+    target.apply(next, url.trim());
   };
   const remove = () => {
     close();
@@ -101,6 +101,8 @@ export function useLinkEditing(
             aria-invalid={invalid}
             placeholder={labels.linkPlaceholder}
             autoFocus
+            // Keeps password and card suggestions off the keyboard; a memo keeps the browser's default.
+            autoComplete={target.parse && 'off'}
             value={url}
             onChange={(event) => {
               setUrl(event.target.value);
@@ -125,5 +127,8 @@ export function useLinkEditing(
     </>
   );
 
-  return { open: row !== 'closed', linked, toggle, close, rows };
+  /** Closes without moving the focus. */
+  const reset = () => setRow('closed');
+
+  return { open: row !== 'closed', linked, toggle, close, reset, rows };
 }

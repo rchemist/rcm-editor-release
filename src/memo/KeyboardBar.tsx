@@ -6,8 +6,10 @@ import type {} from '../extensions/upload';
 import type { MemoLabels } from './labels';
 import { MEMO_ICONS } from './icons';
 import { isCoarsePointer, useEditorFocus } from './SelectionShell';
-import type { BarEditor } from './barEditor';
-import { FileChooser, chooseFiles, openLinkEditor } from './barHost';
+import { NO_LINK } from './barEditor';
+import type { BarEditor, LinkTarget } from './barEditor';
+import { FileChooser, chooseFiles, openLinkEditor, runFrom, useLinkOpener } from './barHost';
+import { useLinkEditing } from './linkEditing';
 import type { OnFiles } from './barHost';
 import { describeShortcut } from './shortcut';
 
@@ -69,7 +71,7 @@ export function barButton<E extends BarEditor>(
     return <Fragment key={item.id}>{item.render({ editor, ...bar, button })}</Fragment>;
   }
   return (
-    <button key={item.id} {...button} onClick={() => item.run(editor)}>
+    <button key={item.id} {...button} onClick={() => runFrom(bar.prefix, () => item.run(editor))}>
       {item.icon ?? item.label}
     </button>
   );
@@ -242,6 +244,8 @@ export interface KeyboardBarProps<E extends BarEditor = Editor> {
   mode?: 'auto' | 'always';
   /** Re-render only when an item's state changes, not on every transaction. */
   lazy?: boolean;
+  /** Link editing: a `link` item then opens an address row in this bar. */
+  link?: LinkTarget;
 }
 
 /** Accessory bar pinned to the top of the on-screen keyboard while the editor has focus. */
@@ -251,6 +255,7 @@ export function KeyboardBar<E extends BarEditor = Editor>({
   items,
   mode = 'auto',
   lazy = false,
+  link: target,
 }: KeyboardBarProps<E>) {
   const rootRef = useRef<HTMLDivElement>(null);
   // The memo buttons are the default of a tiptap editor.
@@ -286,6 +291,14 @@ export function KeyboardBar<E extends BarEditor = Editor>({
 
   const visible = focused && editor.isEditable && (mode === 'always' || coarse);
 
+  const link = useLinkEditing(editor, target ?? NO_LINK, labels, 'rcm-bar');
+  useLinkOpener(editor, 'rcm-bar', link.toggle, visible && !!target);
+  const { reset } = link;
+  useEffect(() => {
+    // A bar that comes back must not take the focus for an address given up earlier.
+    if (!visible) reset();
+  }, [visible]);
+
   // The layout viewport can change without a `resize` event: measure when the bar appears, and
   // whenever an element pinned to the viewport's edges changes size.
   const probe = useRef<HTMLDivElement>(null);
@@ -298,6 +311,21 @@ export function KeyboardBar<E extends BarEditor = Editor>({
     observer.observe(probe.current);
     return () => observer.disconnect();
   }, [visible]);
+
+  const buttons = shown
+    .filter((item) => !item.isHidden?.(editor))
+    .map((item) =>
+      barButton(
+        item,
+        editor,
+        { prefix: 'rcm-bar', above: true },
+        {
+          disabled: item.isDisabled?.(editor),
+          // Not on pointerdown: WebKit then sends no click for a tap.
+          onMouseDown: (event) => event.preventDefault(),
+        },
+      ),
+    );
 
   return (
     <>
@@ -318,29 +346,31 @@ export function KeyboardBar<E extends BarEditor = Editor>({
       {visible && (
         <div
           ref={rootRef}
-          className="rcm-keyboard-bar"
+          className={target ? 'rcm-keyboard-bar rcm-keyboard-bar--rows' : 'rcm-keyboard-bar'}
           role="toolbar"
           aria-label={labels.keyboardBar}
           data-testid="rcm-keyboard-bar"
           data-keyboard={bottom > 0 ? 'open' : 'closed'}
           style={{ position: 'fixed', left: 0, right: 0, bottom }}
-          onMouseDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => {
+            if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !link.open) return;
+            event.preventDefault();
+            event.stopPropagation();
+            link.close();
+          }}
           {...focusProps}
         >
-          {shown
-            .filter((item) => !item.isHidden?.(editor))
-            .map((item) =>
-              barButton(
-                item,
-                editor,
-                { prefix: 'rcm-bar', above: true },
-                {
-                  disabled: item.isDisabled?.(editor),
-                  // Not on pointerdown: WebKit then sends no click for a tap.
-                  onMouseDown: (event) => event.preventDefault(),
-                },
-              ),
-            )}
+          {target ? (
+            <>
+              {link.rows}
+              <div className="rcm-keyboard-bar__items">{buttons}</div>
+            </>
+          ) : (
+            buttons
+          )}
         </div>
       )}
       {/* Outside the bar: opening the chooser may blur the editor and hide the bar. */}

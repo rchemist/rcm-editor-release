@@ -6,7 +6,18 @@ export type OnFiles = (files: File[]) => void;
 type Host<T> = WeakMap<BarEditor, T[]>;
 
 const choosers: Host<(onFiles: OnFiles) => void> = new WeakMap();
-const linkOpeners: Host<() => void> = new WeakMap();
+const linkOpeners: Host<{ bar: string; open: () => void }> = new WeakMap();
+/** The bar whose button is being run: its own link row opens, when it has one. */
+let running: string | undefined;
+
+export function runFrom(bar: string, run: () => void): void {
+  running = bar;
+  try {
+    run();
+  } finally {
+    running = undefined;
+  }
+}
 
 function register<T>(host: Host<T>, editor: BarEditor, value: T): () => void {
   host.set(editor, [...(host.get(editor) ?? []), value]);
@@ -22,15 +33,25 @@ export function chooseFiles(editor: BarEditor, onFiles: OnFiles): void {
   choosers.get(editor)?.at(-1)?.(onFiles);
 }
 
-/** Toggles the link row of the mounted toolbar. */
+/** Toggles the link row of the bar the item was run from, else of the bar shown last. */
 export function openLinkEditor(editor: BarEditor): void {
-  linkOpeners.get(editor)?.at(-1)?.();
+  const openers = linkOpeners.get(editor) ?? [];
+  (openers.find(({ bar }) => bar === running) ?? openers.at(-1))?.open();
 }
 
-export function useLinkOpener(editor: BarEditor, open: () => void): void {
+export function useLinkOpener(
+  editor: BarEditor,
+  bar: string,
+  open: () => void,
+  enabled = true,
+): void {
   const latest = useRef(open);
   latest.current = open;
-  useEffect(() => register(linkOpeners, editor, () => latest.current()), [editor]);
+  useEffect(
+    () =>
+      enabled ? register(linkOpeners, editor, { bar, open: () => latest.current() }) : undefined,
+    [editor, bar, enabled],
+  );
 }
 
 /** The hidden image file input of a bar. */

@@ -333,3 +333,20 @@
   border: 0;
   background: transparent;
 }
+
+/* --- the keyboard bar with an address row over its buttons --- */
+.rcm-note .rcm-keyboard-bar--rows {
+  flex-direction: column;
+  overflow-x: visible;
+}
+.rcm-note .rcm-keyboard-bar__items {
+  display: flex;
+  gap: var(--rcm-editor-space-1);
+  overflow-x: auto;
+}
+.rcm-note .rcm-keyboard-bar--rows .rcm-selection-row {
+  flex-wrap: nowrap;
+}
+.rcm-note .rcm-keyboard-bar--rows .rcm-selection-input {
+  min-width: 0;
+}

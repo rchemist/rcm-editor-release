@@ -16,6 +16,7 @@ import {
   QUIET_MS,
   splitLine,
   clearFormat,
+  toggleKind,
 } from '../../src/note';
 import { createPeer } from './peer';
 import {
@@ -468,5 +469,54 @@ describe('a picture', () => {
     );
     expect(doc.getXmlFragment(BODY).toString()).toContain('ab12');
     expect(doc.getXmlFragment(BODY).toString()).not.toContain('blob:');
+  });
+});
+
+describe('a note that undo or redo empties', () => {
+  const undone = () => {
+    const side = open(new Y.Doc());
+    type(side.view, '가');
+    const updates = vi.fn();
+    side.doc.on('update', updates);
+    commands.undo(side.view.state, side.view.dispatch, side.view);
+    return { ...side, updates, body: side.doc.getXmlFragment(BODY) };
+  };
+
+  it('shows a line that is not written until something is done in it', () => {
+    const { view, updates, body } = undone();
+    expect(body.length).toBe(0);
+    expect(updates).toHaveBeenCalledTimes(1); // the undo itself
+    expect(texts(view)).toEqual(['']);
+    expect(view.state.selection).toBeInstanceOf(TextSelection);
+    type(view, '나');
+    expect(texts(view)).toEqual(['나']);
+    expect(body.length).toBe(1);
+  });
+
+  it('takes Enter and a list button there, and redo brings the text back', () => {
+    const enter = undone();
+    splitLine(enter.view.state, enter.view.dispatch, enter.view);
+    expect(texts(enter.view)).toEqual(['', '']);
+    const list = undone();
+    toggleKind('check')(list.view.state, list.view.dispatch, list.view);
+    expect(list.view.state.doc.child(0).attrs.kind).toBe('check');
+    const redo = undone();
+    commands.redo(redo.view.state, redo.view.dispatch, redo.view);
+    expect(texts(redo.view)).toEqual(['가']);
+  });
+
+  it('does so for redo after another device removed the other lines', () => {
+    const { view, note, doc } = open(noteDoc(1, '가', '끝'));
+    const body = doc.getXmlFragment(BODY);
+    view.dispatch(view.state.tr.delete(0, view.state.doc.child(0).nodeSize));
+    commands.undo(view.state, view.dispatch, view);
+    const theirs = copyOf(doc, 2);
+    theirs.getXmlFragment(BODY).delete(1, 1);
+    note.receive(Y.encodeStateAsUpdate(theirs));
+    note.flush();
+    expect(texts(view)).toEqual(['가']);
+    commands.redo(view.state, view.dispatch, view);
+    expect(body.length).toBe(0);
+    expect(texts(view)).toEqual(['']);
   });
 });

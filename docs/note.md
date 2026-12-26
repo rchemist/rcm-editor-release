@@ -88,6 +88,7 @@ interface Remote {
 | `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
 | `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |
+| `autoLink` | `links`와 함께 켭니다(기본 끔, 노트를 열 때 읽습니다). 주소 뒤에 띄어쓰기나 줄바꿈을 치거나 주소를 붙여 넣으면 링크가 됩니다. 아래 "자동 링크" |
 | `onState`, `onReadOnly`, `onApplied`, `onUploadError`, `onPendingUploadsChange` | 알림 |
 | `clock`, `android`, `props` | 테스트·환경 |
 
@@ -95,7 +96,7 @@ interface Remote {
 
 ## 막대와 단추
 
-`noteToolbarItems(labels)`, `noteKeyboardItems(labels)`, `noteSelectionItems(labels)`와 `noteBarItems.*`로 구성합니다. 항목은 메모 모드의 `MemoBarItem`과 같은 모양이고, `isHidden`으로 숨깁니다. 기본 막대는 글 모양 메뉴(`format`: 제목·소제목·본문·굵게·기울임·글머리·번호)·체크·표(표 안에서는 행·열 메뉴 `tableMenu`)·사진·들여쓰기·실행 취소입니다. 링크 단추는 `links`를 켜야 보이며 입력 줄은 도구 막대나 선택 메뉴에 열립니다.
+`noteToolbarItems(labels)`, `noteKeyboardItems(labels)`, `noteSelectionItems(labels)`와 `noteBarItems.*`로 구성합니다. 항목은 메모 모드의 `MemoBarItem`과 같은 모양이고, `isHidden`으로 숨깁니다. 기본 막대는 글 모양 메뉴(`format`: 제목·소제목·본문·굵게·기울임·글머리·번호)·체크·표(표 안에서는 행·열 메뉴 `tableMenu`)·사진·들여쓰기·실행 취소입니다. 링크 단추는 `links`를 켜야 보이며 입력 줄은 누른 막대(도구 막대, 자판 단추 줄, 선택 메뉴)에 열립니다. 주소는 자동 링크와 같은 규칙으로 받아서 `example.org`나 메일 주소도 됩니다. 닫으면 커서와 선택이 제자리로 돌아옵니다.
 
 여러 항목을 단추 하나로 묶으려면 `noteBarMenu`를 씁니다. 도구 막대와 자판 단추 줄 모두에 넣을 수 있습니다.
 
@@ -133,6 +134,15 @@ const [header, setHeader] = useState<HTMLElement | null>(null);
 ```
 
 단축키: `⌘/Ctrl+B·I`, `⇧⌘T`(제목)·`H`(소제목)·`B`(본문)·`7`(글머리)·`9`(번호)·`L`(체크)·`U`(체크 표시), `⌥⌘T`(표)·방향키(행·열), `⌘[`·`]`(들여쓰기), Tab, `⇧⌘A`(사진). 줄 처음의 `- `, `1. `, `[] `는 목록이 됩니다.
+
+## 자동 링크
+
+`links`와 `autoLink`를 켜면 `http`·`https` 주소, 메일 주소, `www.`나 흔한 도메인(`.com`, `.kr`, `.io` 등)으로 된 주소가 링크가 됩니다. 스킴이 없으면 `https://`나 `mailto:`를 붙인 주소로 연결하고 글은 바꾸지 않습니다.
+
+- 주소 뒤의 조사와 문장 부호는 넣지 않습니다(`https://example.com에서`, `example.com/a.`). `/` 뒤의 한글은 주소로 봅니다(`/문서/목록`). 그 뒤에 붙은 조사는 가려내지 못합니다.
+- 바로 뒤의 실행 취소 한 번은 링크만 풉니다. 그렇게 풀었거나 링크 제거로 푼 주소는 노트가 열려 있는 동안 다시 링크로 바꾸지 않습니다.
+- 조합 중에는 기다렸다가 끝난 뒤 바꿉니다.
+- 다른 기기에서 온 글, 열 때 이미 있던 글, 노트에서 복사해 붙인 글은 건드리지 않습니다.
 
 ## 남는 손실
 

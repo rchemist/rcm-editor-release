@@ -45,7 +45,7 @@ function ToolbarView<E extends BarEditor>(props: MemoToolbarProps<E>) {
   // Re-renders on every transaction, so the item states follow the selection.
   useEditorFocus(editor, rootRef, lazy ? () => barStates(items, editor) : undefined);
   const link = useLinkEditing(editor, props.link, labels, 'rcm-toolbar');
-  useLinkOpener(editor, link.toggle);
+  useLinkOpener(editor, 'rcm-toolbar', link.toggle);
   /** Id of the button that holds the tab stop. */
   const [current, setCurrent] = useState<string | null>(null);
 

@@ -1,8 +1,9 @@
 // Link editing of a note (only with `links` on).
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
-import { TextSelection, type EditorState } from '@tiptap/pm/state';
+import type { EditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { LinkTarget } from '../memo/barEditor';
+import { findAddresses } from './addresses';
 import { schema } from './schema';
 
 const link = schema.marks.link!;
@@ -46,25 +47,31 @@ function linkRange(state: EditorState): [number, number] {
   return [from, to];
 }
 
-export function noteLink(view: () => EditorView): LinkTarget {
+/** `onRemove` hears where a link starts that is about to be taken away. */
+export function noteLink(view: () => EditorView, onRemove?: (from: number) => void): LinkTarget {
   return {
     isLinked: () => Boolean(linkAt(view().state)),
     href: () => String(linkAt(view().state)?.attrs.href ?? ''),
-    apply(href) {
+    parse(typed) {
+      const [found] = findAddresses(typed);
+      return found?.from === 0 && found.to === typed.length ? found.href : null;
+    },
+    apply(href, typed = href) {
       const { state } = view();
       const mark = link.create({ href });
       const [from, to] = linkRange(state);
       const tr = state.tr;
       if (from === to) {
-        // Nothing selected: the address becomes the link text, and typing goes on unlinked.
-        tr.replaceSelectionWith(schema.text(href, [mark]), false).removeStoredMark(link);
-      } else tr.addMark(from, to, mark).setSelection(TextSelection.create(tr.doc, from, to));
+        // Nothing selected: what was typed becomes the link text, and typing goes on unlinked.
+        tr.replaceSelectionWith(schema.text(typed, [mark]), false).removeStoredMark(link);
+      } else tr.addMark(from, to, mark);
       view().dispatch(tr);
       view().focus();
     },
     remove() {
       const { state } = view();
       const [from, to] = linkRange(state);
+      onRemove?.(from);
       view().dispatch(state.tr.removeMark(from, to, link));
       view().focus();
     },
