@@ -252,3 +252,66 @@ test('edits a link in the keyboard bar and links what is typed', async ({ browse
   await expect(note.locator('a')).toHaveCount(2);
   await context.close();
 });
+
+test('scrolls a wide table by itself, with the cell being typed in view', async ({ browser }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  await page.goto('/note.html');
+  await page.locator('.rcm-note .ProseMirror').tap();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    const cell = '<td>셀내용0</td>';
+    data.setData('text/html', `<table><tr>${cell.repeat(7)}</tr></table><p>끝</p>`);
+    document
+      .querySelector('.ProseMirror')!
+      .dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+  });
+  const box = page.locator('.rcm-note .tableWrapper');
+  const scrolled = () => box.evaluate((el) => el.scrollLeft);
+  const cells = page.locator('.rcm-note td');
+  // One line of text in each cell, and nothing but the table is wider than the screen.
+  expect((await cells.first().boundingBox())!.width).toBeGreaterThanOrEqual(90);
+  expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(
+    await page.evaluate(() => {
+      const note = document.querySelector('.rcm-note')!;
+      const root = document.documentElement;
+      return note.scrollWidth <= note.clientWidth && root.scrollWidth <= root.clientWidth;
+    }),
+  ).toBe(true);
+
+  await box.evaluate((el) => el.scrollTo({ left: 0 }));
+  await cells.first().tap();
+  // As the editor knows it: the browser's own selection is there a moment earlier.
+  const inCell = () =>
+    page.evaluate(() => {
+      const { $from } = window.__rcmNote!.note.view.state.selection;
+      return $from.depth === 3 ? $from.index(2) : -1;
+    });
+  await expect.poll(inCell).toBe(0);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  await expect.poll(inCell).toBe(6);
+  await page.keyboard.press('End');
+  const session = await context.newCDPSession(page);
+  await hangul(page, session, HANGEUL);
+  await expect(cells.last()).toContainText('한글');
+  expect(await scrolled()).toBeGreaterThan(100);
+  // The cursor is in the part of the table that shows.
+  const cursorShows = () =>
+    box.evaluate((el) => {
+      const at = getSelection()!.getRangeAt(0).getBoundingClientRect();
+      const shown = el.getBoundingClientRect();
+      return at.left >= shown.left && at.right <= shown.right + 1;
+    });
+  expect(await cursorShows()).toBe(true);
+  await page.keyboard.type('a');
+  expect(await cursorShows()).toBe(true);
+  // Another device's text does not move the table back.
+  const at = await scrolled();
+  await page.evaluate(() => window.__rcmNote!.remote(1, ' 원격'));
+  await expect(page.locator('.rcm-note [data-line]')).toHaveText('끝 원격');
+  expect(await scrolled()).toBe(at);
+  await context.close();
+});

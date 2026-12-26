@@ -141,6 +141,40 @@ export const lineView: NodeViewConstructor = (
   };
 };
 
+/**
+ * A table in a box of its own, which scrolls sideways when the columns do not fit (`note.css`). The
+ * element stays the same while the table changes: its scroll position and a composition in it live on.
+ */
+export const tableView: NodeViewConstructor = (initial) => {
+  const dom = document.createElement('div');
+  dom.className = 'tableWrapper';
+  const table = document.createElement('table');
+  const contentDOM = document.createElement('tbody');
+  table.append(contentDOM);
+  dom.append(table);
+  const render = (node: PMNode) => {
+    let columns = 0;
+    node.forEach((row) => {
+      let width = 0;
+      row.forEach((cell) => void (width += cell.attrs.colspan as number));
+      columns = Math.max(columns, width);
+    });
+    table.style.setProperty('--rcm-note-columns', String(columns));
+  };
+  render(initial);
+  return {
+    dom,
+    contentDOM,
+    update(next) {
+      if (next.type !== initial.type) return false;
+      render(next);
+      return true;
+    },
+    ignoreMutation: (mutation) =>
+      mutation.type !== 'selection' && !contentDOM.contains(mutation.target),
+  };
+};
+
 /** Where the pictures of a note come from; `src` in the document only names one. */
 export interface ImageSource {
   /** Every `src` goes through it when given, so nothing is fetched that the host did not name. */
@@ -150,7 +184,12 @@ export interface ImageSource {
 }
 
 /** Views still waiting for their picture, to be asked again when something arrives. */
-export const waiting = new WeakMap<EditorView, Set<() => void>>();
+export const waiting = new WeakMap<EditorView, Set<WaitingPicture>>();
+
+interface WaitingPicture {
+  src(): string;
+  load(): void;
+}
 
 const named = (src: unknown): src is string => typeof src === 'string' && src !== '';
 
@@ -164,10 +203,12 @@ export const imageView =
     img.draggable = false;
     const note = document.createElement('figcaption');
     dom.append(img, note);
-    const set = waiting.get(view) ?? new Set();
+    const set = waiting.get(view) ?? new Set<WaitingPicture>();
     waiting.set(view, set);
     const resolve = createSourceResolver(() => images.resolveAsset, named);
 
+    /** The address was there, the picture was not. */
+    let failed = false;
     const load = () => {
       img.alt = node.attrs.alt as string;
       const src = node.attrs.src as string;
@@ -183,11 +224,17 @@ export const imageView =
         note.hidden = Boolean(url);
         note.textContent = state === 'missing' ? images.missing : '';
         if (url) {
-          if (img.getAttribute('src') !== url) img.src = url;
-          set.delete(load);
-        } else set.add(load);
+          if (failed || img.getAttribute('src') !== url) img.src = url;
+          failed = false;
+          set.delete(picture);
+        } else set.add(picture);
       });
     };
+    const picture: WaitingPicture = { src: () => node.attrs.src as string, load };
+    img.addEventListener('error', () => {
+      failed = true;
+      set.add(picture);
+    });
     load();
 
     return {
@@ -201,7 +248,7 @@ export const imageView =
       },
       ignoreMutation: () => true,
       destroy() {
-        set.delete(load);
+        set.delete(picture);
       },
     };
   };

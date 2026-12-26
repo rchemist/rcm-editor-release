@@ -2,9 +2,9 @@
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
-import { ySyncPluginKey, yUndoPluginKey } from 'y-prosemirror';
+import { ySyncPluginKey } from 'y-prosemirror';
 import { findAddresses, type Address } from './addresses';
-import { AFTER_REMOTE } from './editor';
+import { AFTER_REMOTE, endUndoStep } from './editor';
 import { schema } from './schema';
 
 const link = schema.marks.link!;
@@ -94,12 +94,9 @@ export function autoLink(host: AutoLinkHost) {
     }
     if (!tr.docChanged) return view.dispatch(tr);
     // A step of its own: one undo takes the link away and leaves the text.
-    const undo = (
-      yUndoPluginKey.getState(state) as { undoManager: { stopCapturing(): void } } | undefined
-    )?.undoManager;
-    undo?.stopCapturing();
+    endUndoStep(state);
     view.dispatch(tr.setStoredMarks(state.storedMarks));
-    undo?.stopCapturing();
+    endUndoStep(state);
   }
 
   const plugin = new Plugin<Address[]>({

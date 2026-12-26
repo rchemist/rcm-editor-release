@@ -208,7 +208,7 @@ describe('changes from another device', () => {
 
   it.each([
     [1, 2],
-    [3_000_000_000, 7_000_000],
+    [3_000_000_000, 700_000_000],
   ])('never split what is typed at the cursor (client %i, other %i)', (here, there) => {
     const base = noteDoc(9, 'ab');
     const side = open(copyOf(base, here));
@@ -229,7 +229,7 @@ describe('changes from another device', () => {
 
   it.each([
     ['with no ids left below the other', 7, 'ab'],
-    ['when the change is in another line', 7_000_000, 'other line'],
+    ['when the change is in another line', 700_000_000, 'other line'],
   ])('keep the own client id %s', (_, there, line) => {
     const base = noteDoc(9, 'ab', 'other line');
     const side = open(copyOf(base, 3_000_000_000));
@@ -241,14 +241,30 @@ describe('changes from another device', () => {
     expect(side.doc.clientID).toBe(3_000_000_000);
   });
 
+  it('are typed before under an id from a range too wide for two devices to meet in', () => {
+    const base = noteDoc(9, 'ab');
+    const picks = [0, 1 - 2 ** -32].map((random) => {
+      const side = open(copyOf(base, 3_000_000_000));
+      const other = open(copyOf(base, 700_000_000));
+      cursor(side.view, at(side.view, 'ab'));
+      typeAfter(other.view, 'ab', '!');
+      const spy = vi.spyOn(Math, 'random').mockReturnValue(random);
+      side.note.receive(Y.encodeStateAsUpdate(other.doc));
+      spy.mockRestore();
+      return side.doc.clientID;
+    });
+    expect(picks[0]).toBe(699_999_999);
+    expect(picks[0]! - picks[1]!).toBeGreaterThan(2 ** 26);
+  });
+
   it('leave the document its own client id when the editor closes', () => {
     const base = noteDoc(9, 'ab');
     const side = open(copyOf(base, 3_000_000_000));
-    const other = open(copyOf(base, 7_000_000));
+    const other = open(copyOf(base, 700_000_000));
     cursor(side.view, at(side.view, 'ab'));
     typeAfter(other.view, 'ab', '!');
     side.note.receive(Y.encodeStateAsUpdate(other.doc));
-    expect(side.doc.clientID).toBeLessThan(7_000_000);
+    expect(side.doc.clientID).toBeLessThan(700_000_000);
     side.note.destroy();
     expect(side.doc.clientID).toBe(3_000_000_000);
   });
@@ -469,6 +485,36 @@ describe('a picture', () => {
     );
     expect(doc.getXmlFragment(BODY).toString()).toContain('ab12');
     expect(doc.getXmlFragment(BODY).toString()).not.toContain('blob:');
+  });
+});
+
+describe('pictures that arrive late', () => {
+  it('are asked for by name, and those shown are left alone', async () => {
+    const here = new Map<string, string>([['c', 'blob:c']]);
+    const asked: string[] = [];
+    const { view, note, doc } = open(noteDoc(1, '글'), {
+      resolveAsset: (src) => (asked.push(src), here.get(src)),
+    });
+    for (const src of ['a', 'b', 'c']) insertImage(src, '')(view.state, view.dispatch);
+    const shown = () =>
+      [...view.dom.querySelectorAll('img')].map((img) => img.getAttribute('src')).sort();
+    await vi.waitFor(() => expect(shown()).toEqual(['blob:c', null, null]));
+    here.set('a', 'blob:a').set('b', 'blob:b');
+    const before = Y.encodeStateAsUpdate(doc);
+    const { selection } = view.state;
+    asked.length = 0;
+    note.refreshImages('a');
+    await vi.waitFor(() => expect(shown()).toEqual(['blob:a', 'blob:c', null]));
+    note.refreshImages('c');
+    expect(asked).toEqual(['a']);
+    expect(view.state.selection.eq(selection)).toBe(true);
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+    // One whose address led nowhere is asked for again too.
+    const img = view.dom.querySelector<HTMLImageElement>('img[src="blob:c"]')!;
+    const set = vi.spyOn(img, 'src', 'set');
+    img.dispatchEvent(new Event('error'));
+    note.refreshImages('c');
+    await vi.waitFor(() => expect(set).toHaveBeenCalledWith('blob:c'));
   });
 });
 

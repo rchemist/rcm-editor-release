@@ -27,7 +27,7 @@ import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner }
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { autoLink } from './autoLink';
 import { shapePasted } from './pasteHtml';
-import { AFTER_REMOTE, createEditor } from './editor';
+import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
 import { lineLooks, waiting } from './view';
 import { nodes, schema } from './schema';
 
@@ -117,8 +117,14 @@ export interface NoteOptions {
 
 const REMOTE = Symbol('remote');
 
-/** How far below the least waiting id a stand-in id is taken: wide enough that two devices do not meet. */
-const ID_RANGE = 2 ** 20;
+/**
+ * How far below the least waiting id a stand-in id is taken, as a part of that id. Two devices that
+ * pick at once cannot see each other's pick, so the range has to keep them apart: for most ids it is
+ * some hundred millions wide, and still leaves room to go lower many times.
+ */
+const ID_SHARE = 8;
+/** With less than this to pick from, none is taken. */
+const LEAST_RANGE = 2 ** 20;
 
 /**
  * While another device's text waits, it and what is typed here can claim the same place, and Yjs
@@ -142,8 +148,9 @@ function typeBefore(doc: Y.Doc) {
       const least = Math.min(...theirs);
       if (!(doc.clientID >= least)) return;
       if (low === undefined || low >= least) {
-        if (least <= ID_RANGE) return;
-        do low = least - 1 - Math.floor(Math.random() * ID_RANGE);
+        const range = Math.floor(least / ID_SHARE);
+        if (range < LEAST_RANGE) return;
+        do low = least - 1 - Math.floor(Math.random() * range);
         while (known.has(low) || all.has(low));
       }
       doc.clientID = low;
@@ -281,8 +288,11 @@ export interface NoteHandle extends BarEditor {
    * focus stay where they are.
    */
   findNext(dir?: 1 | -1): NoteMatch;
-  /** Something arrived on this device that a picture here may be waiting for. */
-  refreshImages(): void;
+  /**
+   * Something arrived on this device: ask again for the pictures that are not shown yet, or only for
+   * the one named `src`. Pictures that are shown stay as they are.
+   */
+  refreshImages(src?: string): void;
   /** Uploads pictures; false when none was accepted. */
   addPhotos(files: readonly File[] | FileList): boolean;
   pendingUploads(): number;
@@ -501,8 +511,29 @@ export function openNote(
   const pictures = (list: FileList | undefined) =>
     [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
 
+  /** A paste or drop is on its way into the note. */
+  let transferring = false;
+  const startTransfer = (editor: EditorView) => {
+    endUndoStep(editor.state);
+    transferring = true;
+    return false;
+  };
+  /** Undo takes back a paste alone: not what was typed right before it or after it. */
+  const transferSteps = () =>
+    new Plugin({
+      view: () => ({
+        update(next, previous) {
+          if (!transferring || next.state.doc === previous.doc) return;
+          transferring = false;
+          endUndoStep(next.state);
+        },
+      }),
+    });
+
   const transfers = new Plugin({
     props: {
+      handlePaste: startTransfer,
+      handleDrop: startTransfer,
       handleDOMEvents: {
         paste(editor, event) {
           droppedAt = null;
@@ -582,7 +613,13 @@ export function openNote(
     view = createEditor(mount, body, {
       ...parts,
       plugins: [transfers, finder()],
-      after: [uploads.plugin(), pictureWatch(), events(), ...(auto ? [auto.plugin] : [])],
+      after: [
+        transferSteps(),
+        uploads.plugin(),
+        pictureWatch(),
+        events(),
+        ...(auto ? [auto.plugin] : []),
+      ],
     });
     shown = new Set(sources());
   } else {
@@ -824,8 +861,9 @@ export function openNote(
       const next = dir === 1 ? before + here : before - 1;
       return goTo(words, (next + all.length) % (all.length || 1));
     },
-    refreshImages() {
-      for (const load of [...(waiting.get(view) ?? [])]) load();
+    refreshImages(src) {
+      for (const picture of [...(waiting.get(view) ?? [])])
+        if (src === undefined || picture.src() === src) picture.load();
     },
     addPhotos: (files) => addPhotos(files),
     pendingUploads: () => storage.pendingCount(),

@@ -130,13 +130,15 @@
   transform: rotate(45deg);
 }
 .rcm-note .tableWrapper {
+  margin: 8px 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 .rcm-note table {
   border-collapse: collapse;
   table-layout: fixed;
   width: 100%;
-  margin: 8px 0;
+  min-width: calc(var(--rcm-note-columns, 1) * var(--rcm-note-column-min, 6em));
 }
 .rcm-note td,
 .rcm-note th {

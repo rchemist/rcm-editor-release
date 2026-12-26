@@ -277,6 +277,44 @@ describe('the shape of pasted HTML', () => {
   });
 });
 
+describe('undo of a paste', () => {
+  const undo = ({ view }: ReturnType<typeof open>) =>
+    commands.undo(view.state, view.dispatch, view);
+  const type = ({ view }: ReturnType<typeof open>, text: string) =>
+    view.dispatch(view.state.tr.insertText(text));
+
+  it.each([
+    ['text', '<p>b</p><p>c</p>'],
+    ['a table', '<table><tr><td>b</td><td>c</td></tr></table>'],
+  ])('takes back %s alone, between typing before and after it', (_name, html) => {
+    const side = open(noteDoc(1, ''));
+    type(side, '가');
+    const typed = side.view.state.doc;
+    paste(side.note, html);
+    const pasted = side.view.state.doc;
+    type(side, '나');
+    undo(side);
+    expect(side.view.state.doc.eq(pasted)).toBe(true);
+    undo(side);
+    expect(side.view.state.doc.eq(typed)).toBe(true);
+    undo(side);
+    expect(texts(side.view)).toEqual(['']);
+    commands.redo(side.view.state, side.view.dispatch, side.view);
+    expect(side.view.state.doc.eq(typed)).toBe(true);
+  });
+
+  it('does so in a cell', () => {
+    const side = open(noteDoc(1, ''));
+    paste(side.note, '<table><tr><td>Q</td><td>R</td></tr></table>');
+    cursor(side.view, at(side.view, 'Q'));
+    type(side, '가');
+    paste(side.note, '<table><tr><td>b</td></tr></table>');
+    expect(side.view.dom.querySelector('td')!.textContent).toBe('b');
+    undo(side);
+    expect(side.view.dom.querySelector('td')!.textContent).toBe('Q가');
+  });
+});
+
 describe('find', () => {
   const start = () => open(noteDoc(1, '가 나', '나 가', '가'));
   const current = (view: NoteHandle['view']) =>

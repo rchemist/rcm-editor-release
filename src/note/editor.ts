@@ -12,12 +12,18 @@ import {
 } from '@tiptap/pm/state';
 import { tableEditing, TableMap } from '@tiptap/pm/tables';
 import { EditorView, type DirectEditorProps } from '@tiptap/pm/view';
-import { initProseMirrorDoc, ySyncPlugin, ySyncPluginKey, yUndoPlugin } from 'y-prosemirror';
+import {
+  initProseMirrorDoc,
+  ySyncPlugin,
+  ySyncPluginKey,
+  yUndoPlugin,
+  yUndoPluginKey,
+} from 'y-prosemirror';
 import * as Y from 'yjs';
 import { clipboardSerializer, parseText } from './clipboard';
 import { editingKeymap, typingShortcut } from './commands';
 import { nodes, schema } from './schema';
-import { imageView, lineLooks, lineView, type ImageSource } from './view';
+import { imageView, lineLooks, lineView, tableView, type ImageSource } from './view';
 
 const TEXT_HOLDERS = ['line', 'table_cell', 'table_header'];
 
@@ -52,6 +58,13 @@ const textsFollowEdits = () =>
 
 /** Marks a transaction that only follows a change from another device. */
 export const AFTER_REMOTE = 'afterRemote';
+
+/** What is done next is undone apart from what was done until now. */
+export function endUndoStep(state: EditorState): void {
+  const undo = yUndoPluginKey.getState(state) as
+    { undoManager: { stopCapturing(): void } } | undefined;
+  undo?.undoManager.stopCapturing();
+}
 
 /** The table that is selected whole, or holds the cursor, and where it starts. */
 function tableAt(selection: EditorState['selection']): { table: PMNode; pos: number } | null {
@@ -139,7 +152,7 @@ const neverEmpty = () =>
 
 function editorProps(images: ImageSource): Partial<DirectEditorProps> {
   return {
-    nodeViews: { line: lineView, image: imageView(images) },
+    nodeViews: { line: lineView, image: imageView(images), table: tableView },
     handleTextInput(view, from, to, text) {
       const tr = typingShortcut(view.state, from, to, text);
       if (tr) view.dispatch(tr);
