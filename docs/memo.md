@@ -94,7 +94,7 @@ const labels = resolveMemoLabels();
 
 - 링크 단추는 선택 메뉴와 같은 입력 줄(추가·수정·제거)을 막대 아래에 엽니다. 고른 글이 없으면 입력한 주소가 그대로 링크 글자가 됩니다.
 - 키보드: 막대는 `role="toolbar"`이고 Tab 한 번으로 들어가며 ←·→·Home·End로 단추를 옮깁니다. 켜고 끄는 단추는 `aria-pressed`를 가집니다. Escape는 링크 줄을 닫고 본문으로 돌아갑니다.
-- `memoBarItems`의 `bold`, `italic`, `underline`, `link`, `heading`, `quote`, `bulletList`, `orderedList`, `codeBlock`, `divider`, `photo`와 직접 만든 `MemoBarItem`으로 구성합니다. 같은 항목을 `keyboardBarItems`에도 넣을 수 있습니다(자판 단추 줄의 기본 구성은 그대로이며, `link`는 도구 막대가 있어야 동작합니다).
+- `memoBarItems`의 `bold`, `italic`, `underline`, `link`, `heading`, `quote`, `bulletList`, `orderedList`, `codeBlock`, `divider`, `photo`와 직접 만든 `MemoBarItem`으로 구성합니다. 같은 항목을 `keyboardBarItems`에도 넣을 수 있습니다(자판 단추 줄의 기본 구성은 그대로이며, `link`는 도구 막대가 있어야 동작합니다). 항목에 `title`(도움말, 기본값 `label`)과 `shortcut`(`Shift-Mod-t` 같은 ProseMirror 키 이름, 도움말에 표시만 함)을 줄 수 있습니다.
 
 ```tsx
 const labels = resolveMemoLabels();

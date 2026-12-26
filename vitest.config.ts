@@ -10,6 +10,7 @@ export default defineConfig({
     // Exact regexes: a plain '@rchemist/editor' prefix alias would also swallow the
     // '/react' and '/listgrid' subpaths.
     alias: [
+      { find: /^@rchemist\/editor\/note$/, replacement: `${root}src/note/index.ts` },
       { find: /^@rchemist\/editor\/listgrid$/, replacement: `${root}src/listgrid/index.ts` },
       { find: /^@rchemist\/editor\/react$/, replacement: `${root}src/react/index.ts` },
       { find: /^@rchemist\/editor$/, replacement: `${root}src/index.ts` },

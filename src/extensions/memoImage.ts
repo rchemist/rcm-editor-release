@@ -5,8 +5,10 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { NodeView } from '@tiptap/pm/view';
 import { parsePxInt, readStyle } from './cssLength';
-import { createSourceResolver, subscribeAssets } from './image';
-import type { AssetState, ResolveAsset } from './image';
+import { createSourceResolver, isHostImageSrc, subscribeAssets } from './assetSource';
+import type { AssetState, ResolveAsset } from './assetSource';
+
+export { isHostImageSrc };
 
 /** Attributes of `insertImage` (and of an uploaded image). */
 export interface MemoImageAttrs {
@@ -45,13 +47,6 @@ declare module '@tiptap/core' {
       insertImage: (attrs: MemoImageAttrs & { caption?: string }) => ReturnType;
     };
   }
-}
-
-const URL_SRC = /^(?:https?:|data:|blob:)/i;
-
-/** Default host-src test: anything that is not a directly loadable URL. */
-export function isHostImageSrc(src: string): boolean {
-  return src !== '' && !URL_SRC.test(src);
 }
 
 function pxInt(name: 'width' | 'height'): Attribute {

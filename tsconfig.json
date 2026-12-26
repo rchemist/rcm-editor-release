@@ -22,7 +22,8 @@
       "@rchemist/editor/docparser": ["./src/docparser/index.ts"],
       "@rchemist/editor/print": ["./src/print/index.ts"],
       "@rchemist/editor/listgrid": ["./src/listgrid/index.ts"],
-      "@rchemist/editor/memo": ["./src/memo/index.ts"]
+      "@rchemist/editor/memo": ["./src/memo/index.ts"],
+      "@rchemist/editor/note": ["./src/note/index.ts"]
     },
     "types": ["node", "vitest/globals", "@testing-library/jest-dom"]
   },

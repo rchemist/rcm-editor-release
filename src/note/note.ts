@@ -1,0 +1,765 @@
+// One open note. Local edits go straight into its Y.Doc. Changes from other devices wait while the
+// user types, and are checked before y-prosemirror sees them. They come either through receive(), or
+// from a `remote` that already holds them, announced through its subscribe().
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { EditorState, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
+import {
+  Decoration,
+  DecorationSet,
+  type DirectEditorProps,
+  type EditorView,
+} from '@tiptap/pm/view';
+import { ySyncPluginKey } from 'y-prosemirror';
+import * as Y from 'yjs';
+import { type ResolveAsset } from '../extensions/assetSource';
+import type { BarEditor, BarEditorEvent } from '../memo/barEditor';
+import {
+  createUploadPipeline,
+  createUploadStorage,
+  destroyUploads,
+  type InsertResult,
+  type UploadLabels,
+  type UploadOptions,
+} from '../upload/pipeline';
+import type { RcmUploader, UploadErrorHandler } from '../upload/types';
+import { noteLink, stripLinks } from './link';
+import { hasOfficeMarks, loadCleaner, type Cleaner } from './paste';
+import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
+import { flattenLists } from './clipboard';
+import { AFTER_REMOTE, createEditor } from './editor';
+import { lineLooks, waiting } from './view';
+import { nodes, schema } from './schema';
+
+export interface Clock {
+  now(): number;
+  set(run: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const realClock: Clock = {
+  now: () => performance.now(),
+  set: (run, ms) => setTimeout(run, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** How long after the last input a remote change still waits (iOS may send no composition events). */
+export const QUIET_MS = 500;
+/** Outside composition, a steady typist gets remote changes after this long at the latest. */
+export const MAX_HOLD_MS = 3000;
+/**
+ * A keyboard may keep a whole word in composition until a space (Gboard does with Korean), so a hand
+ * resting mid-word would hide the other device's text for good. After this long without input it is
+ * shown anyway: longer than the gaps between the keys of someone composing, short enough to feel live.
+ */
+export const REST_MS = 2000;
+/** Time for the browser and the editor to finish a composition that was ended for a paste. */
+export const PASTE_SETTLE_MS = 30;
+
+/** Changes from other devices, held until the editor takes them. */
+export interface Remote {
+  /** The document as it would be after apply(), detached; undefined when nothing is held. */
+  peek(): Y.Doc | undefined;
+  apply(): void;
+  /** Call `listener` each time a change arrives; returns how to stop. */
+  subscribe?(listener: () => void): () => void;
+}
+
+export interface NoteOptions {
+  remote?: Remote;
+  /** Show the note and write nothing into it, ever. */
+  readOnly?: boolean;
+  /** Asked after other devices' changes are applied: the note may have stopped being writable. */
+  isReadOnly?: () => boolean;
+  /**
+   * Display URL for the `src` of a picture (the host's id). Every src goes through it; return
+   * null or undefined while this device does not have it, then call `refreshImages()`.
+   */
+  resolveAsset?: ResolveAsset;
+  /** Stores a picked, pasted or dropped picture and returns its id. Without it files are ignored. */
+  uploadImage?: RcmUploader;
+  onUploadError?: UploadErrorHandler;
+  /** Number of uploads still shown as placeholders (uploading or failed). */
+  onPendingUploadsChange?: (count: number) => void;
+  uploadLabels?: Partial<UploadLabels>;
+  /** Shown in place of a picture `resolveAsset` cannot give. */
+  missingPhotoLabel?: string;
+  /**
+   * Which pictures of pasted HTML stay (default: host ids, not any address). Others are dropped.
+   */
+  isImageSrc?: (src: string) => boolean;
+  /**
+   * A picture that was not in the note came in on this device: uploaded, pasted from another note,
+   * or brought back by undo or redo. Can be called again for the same src.
+   */
+  onImage?: (src: string) => void;
+  /**
+   * Allow links. Off by default: a reader of the same documents that has no link mark opens a
+   * note with one read-only.
+   */
+  links?: boolean;
+  /** Called after every change of the editor's state. */
+  onState?: () => void;
+  clock?: Clock;
+  props?: Partial<DirectEditorProps>;
+  /** Android's editor handles a paste during composition itself. */
+  android?: boolean;
+  /** The text before the cursor, as it was and as it is, around applying remote changes. */
+  onApplied?: (before: string, after: string) => void;
+  onReadOnly?: (problems: Problem[]) => void;
+}
+
+const REMOTE = Symbol('remote');
+
+/** How far below the least waiting id a stand-in id is taken: wide enough that two devices do not meet. */
+const ID_RANGE = 2 ** 20;
+
+/**
+ * While another device's text waits, it and what is typed here can claim the same place, and Yjs
+ * settles that by client id alone: half the time the other text would land inside the word being
+ * typed. So until it is applied, what is typed here is written under an id below every waiting one,
+ * which keeps the word whole and the other text behind it.
+ *
+ * Two people typing into one line push each other's ids down. An id shared by two devices would lose
+ * text, a split word loses nothing: so with too little room left below, the own id stays.
+ */
+function typeBefore(doc: Y.Doc) {
+  const own = doc.clientID;
+  let low: number | undefined;
+  return {
+    waiting(copy: Y.Doc) {
+      const known = Y.decodeStateVector(Y.encodeStateVector(doc));
+      const all = Y.decodeStateVector(Y.encodeStateVector(copy));
+      const theirs = [...all]
+        .filter(([client, clock]) => clock > (known.get(client) ?? 0))
+        .map(([client]) => client);
+      const least = Math.min(...theirs);
+      if (!(doc.clientID >= least)) return;
+      if (low === undefined || low >= least) {
+        if (least <= ID_RANGE) return;
+        do low = least - 1 - Math.floor(Math.random() * ID_RANGE);
+        while (known.has(low) || all.has(low));
+      }
+      doc.clientID = low;
+    },
+    /** Back to the document's own id, which outlives the editor. */
+    applied() {
+      doc.clientID = own;
+    },
+  };
+}
+
+/** A host id, as opposed to any address of a picture somewhere else (a path included). */
+const isNoteImageId = (src: string): boolean =>
+  src !== '' &&
+  !/^(?:(?:https?|data|blob|file|cid|ftp|content|webkit-fake-url):|[./\\])/i.test(src);
+
+/** The same fragment inside a copy of its document. */
+function fragmentIn(copy: Y.Doc, body: Y.XmlFragment): Y.XmlFragment {
+  if (body._item === null) {
+    for (const [name, type] of body.doc!.share)
+      if ((type as unknown) === body) return copy.getXmlFragment(name);
+  }
+  const at = Y.createRelativePositionFromTypeIndex(body, 0);
+  return Y.createAbsolutePositionFromRelativePosition(at, copy)!.type as Y.XmlFragment;
+}
+
+/** An upload goes after the block the cursor is in, with a line after it to type in. */
+const afterBlock: InsertResult = (tr, pos, node) => {
+  const $pos = tr.doc.resolve(pos);
+  const at = $pos.depth === 0 ? pos : $pos.after(1);
+  tr.insert(at, node);
+  const end = at + node.nodeSize;
+  if (tr.doc.nodeAt(end)?.type !== nodes.line) tr.insert(end, nodes.line.create());
+};
+
+/** Remote changes handed in one by one as Yjs updates. */
+function queued(doc: Y.Doc) {
+  let queue: Uint8Array[] = [];
+  return {
+    push: (update: Uint8Array) => void queue.push(update),
+    get length() {
+      return queue.length;
+    },
+    peek: () => (queue.length ? detach(doc, ...queue) : undefined),
+    apply() {
+      const update = Y.mergeUpdates(queue);
+      queue = [];
+      Y.applyUpdate(doc, update, REMOTE);
+    },
+  };
+}
+
+const findKey = new PluginKey<string[]>('find');
+
+/** Marks the words of a search. Positions are worked out from the document each time. */
+const finder = () =>
+  new Plugin<string[]>({
+    key: findKey,
+    state: {
+      init: () => [],
+      apply: (tr, words) => (tr.getMeta(findKey) as string[] | undefined) ?? words,
+    },
+    props: {
+      decorations(state) {
+        const words = findKey.getState(state)!;
+        if (!words.length) return null;
+        return DecorationSet.create(
+          state.doc,
+          matches(state.doc, words).map(([from, to]) =>
+            Decoration.inline(from, to, { class: 'found' }),
+          ),
+        );
+      },
+    },
+  });
+
+function matches(doc: PMNode, words: readonly string[]): [number, number][] {
+  const out: [number, number][] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    // Lower case can change a string's length (only outside Korean and English); positions come from here.
+    const text = node.textContent.toLocaleLowerCase();
+    for (const word of words) {
+      for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length))
+        out.push([pos + 1 + at, pos + 1 + at + word.length]);
+    }
+    return false;
+  });
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+export interface NoteHandle extends BarEditor {
+  readonly view: EditorView;
+  /** Why the note is shown read-only from a copy, or null. */
+  readonly readOnly: Problem[] | null;
+  /** How many arrivals are waiting. */
+  readonly held: number;
+  /** A change from another device, as a Yjs update (without a `remote`). */
+  receive(update: Uint8Array): void;
+  remoteArrived(): void;
+  /** Apply what is held now, e.g. before the note is closed. Not while composing. */
+  flush(): void;
+  /** Mark the words of a search and bring the first into view. */
+  find(words: readonly string[]): void;
+  /** Something arrived on this device that a picture here may be waiting for. */
+  refreshImages(): void;
+  /** Uploads pictures; false when none was accepted. */
+  addPhotos(files: readonly File[] | FileList): boolean;
+  pendingUploads(): number;
+  whenUploadsSettled(): Promise<void>;
+  /** Start writing where the note ends. */
+  focusEnd(): void;
+  /** The `src` of each picture of the note. */
+  imageSources(): string[];
+  /** Null unless `links` is on. */
+  readonly link: ReturnType<typeof noteLink> | null;
+  destroy(): void;
+}
+
+/**
+ * Opens a note kept in `body`, an XML fragment of the host's Y.Doc. Writes nothing until the
+ * user does, and nothing at all into a note it cannot fully show.
+ */
+export function openNote(
+  mount: HTMLElement,
+  body: Y.XmlFragment,
+  options: NoteOptions = {},
+): NoteHandle {
+  const doc = body.doc!;
+  const links = options.links ?? false;
+  const isImageSrc = options.isImageSrc ?? isNoteImageId;
+  const clock = options.clock ?? realClock;
+  const android = options.android ?? /android/i.test(navigator.userAgent);
+  const queue = queued(doc);
+  const remote: Remote = options.remote ?? queue;
+  const order = typeBefore(doc);
+  let held = 0;
+  let quiet = false;
+  /** True while a change of another device is being shown. */
+  let applying = false;
+  let readOnly: Problem[] | null = null;
+  let composition = false;
+  let lastInput = -Infinity;
+  let heldSince = 0;
+  let timer: unknown;
+  let view: EditorView;
+  let cleaner: Cleaner | undefined;
+  void loadCleaner().then(
+    (loaded) => (cleaner = loaded),
+    () => {},
+  );
+
+  const listeners = new Map<BarEditorEvent, Set<() => void>>();
+  const emit = (event: BarEditorEvent) => listeners.get(event)?.forEach((run) => run());
+  const events = () =>
+    new Plugin({
+      view: () => ({
+        update(next, previous) {
+          emit('transaction');
+          if (!next.state.selection.eq(previous.selection)) emit('selectionUpdate');
+          options.onState?.();
+        },
+      }),
+    });
+
+  const sources = () => {
+    const out: string[] = [];
+    view.state.doc.forEach((node) => {
+      if (node.type === nodes.image) out.push(node.attrs.src as string);
+    });
+    return out;
+  };
+  /** The pictures in the note before the change at hand. */
+  let shown = new Set<string>();
+  const pictureWatch = () =>
+    new Plugin({
+      view: () => ({
+        update(next, previous) {
+          if (!options.onImage || next.state.doc === previous.doc) return;
+          const before = shown;
+          shown = new Set(sources());
+          if (!applying) for (const src of shown) if (!before.has(src)) options.onImage(src);
+        },
+      }),
+    });
+
+  const storage = createUploadStorage();
+  /** The line the cursor was in when pictures were last asked for, as it was then. */
+  let askedIn: PMNode | undefined;
+  const uploadOptions: UploadOptions = {
+    handlers: null,
+    preview: true,
+    onFailure: 'keep',
+    uploadImage: options.uploadImage ?? null,
+    onUploadError: options.onUploadError ?? null,
+    onPendingChange: options.onPendingUploadsChange ?? null,
+    ...(options.uploadLabels ? { labels: options.uploadLabels } : {}),
+  };
+  const uploads = createUploadPipeline(storage, {
+    options: () => uploadOptions,
+    insert: (tr, pos, node) => afterBlock(tr, pos, node),
+    // y-prosemirror rewrites the whole document for a remote change: placeholders are tied.
+    remap: {
+      isRewrite: (tr) =>
+        Boolean((tr.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean })?.isChangeOrigin),
+      tie(pos) {
+        const $pos = view.state.doc.resolve(pos);
+        if ($pos.parent.isTextblock) return { at: tie(pos), after: false };
+        const before = TextSelection.findFrom($pos, -1, true);
+        return before && { at: tie(before.head), after: true };
+      },
+      find(doc, tied) {
+        const held = tied as { at: Y.RelativePosition | null; after: boolean } | null | undefined;
+        const pos = held?.at ? find(held.at, doc) : null;
+        if (pos === null) return null;
+        return held!.after ? doc.resolve(pos).after(1) : pos;
+      },
+    },
+    host: {
+      state: () => view.state,
+      schema: () => schema,
+      isDestroyed: () => view.isDestroyed,
+      isEditable: () => view.editable,
+      dispatch: (tr) => view.dispatch(tr),
+      commit(build) {
+        const tr = view.state.tr;
+        const { selection } = view.state;
+        build(tr);
+        // A cursor still where the picture was asked for moves to the line under it. Not when the
+        // line was typed in since: that would tear the cursor from the text being written.
+        if (
+          tr.docChanged &&
+          selection.empty &&
+          !composing() &&
+          askedIn?.eq(selection.$from.parent) &&
+          selection.$from.parent.type === nodes.line
+        ) {
+          const block = tr.doc.resolve(selection.from).index(0);
+          let end = 0;
+          for (let i = 0; i <= block; i++) end += tr.doc.child(i).nodeSize;
+          const added = tr.doc.nodeAt(end)?.type === nodes.image;
+          if (added && selection.from === selection.$from.end()) {
+            const next = TextSelection.findFrom(
+              tr.doc.resolve(end + tr.doc.nodeAt(end)!.nodeSize),
+              1,
+              true,
+            );
+            if (next) tr.setSelection(next);
+          }
+        }
+        view.dispatch(tr);
+      },
+      upload: (files, at) => addPhotos(files, at),
+    },
+  });
+
+  function addPhotos(files: readonly File[] | FileList, at?: number): boolean {
+    if (!options.uploadImage || !view.editable) return false;
+    const list = [...files].filter((file) => file.type.startsWith('image/'));
+    const tr = view.state.tr;
+    if (!uploads.add(tr, view.state, list, at === undefined ? undefined : { at })) return false;
+    askedIn = view.state.selection.$from.parent;
+    view.dispatch(tr);
+    return true;
+  }
+
+  /** Pasted HTML as a note takes it: Office and Hangul junk cleaned, lists flat, no far pictures. */
+  function cleanPasted(html: string): string {
+    let out = html;
+    if (cleaner && !out.includes('data-pm-slice') && hasOfficeMarks(out)) {
+      out = cleaner.normalizePastedHtml(out, { schema, policy: 'sanitize' }).html;
+    }
+    out = flattenLists(out);
+    if (!/<img/i.test(out)) return out;
+    const page = new DOMParser().parseFromString(out, 'text/html');
+    for (const img of page.body.querySelectorAll('img')) {
+      if (!isImageSrc(img.getAttribute('src') ?? '')) img.remove();
+    }
+    return page.body.innerHTML;
+  }
+
+  const composing = () => composition || view.composing;
+
+  /** A paste that had to wait: the note may have been closed or locked meanwhile. */
+  function pasteLate(html: string, text: string, event: ClipboardEvent) {
+    if (view.isDestroyed || !view.editable) return;
+    if (html) view.pasteHTML(html, event);
+    else view.pasteText(text, event);
+  }
+
+  function lock(problems: Problem[], copy: Y.Doc) {
+    readOnly = problems;
+    order.applied();
+    destroyUploads(storage);
+    const state = EditorState.create({
+      schema,
+      doc: viewOnlyDoc(fragmentIn(copy, body)),
+      plugins: [finder(), lineLooks(), events()],
+    });
+    view.setProps({ editable: () => false });
+    view.updateState(state);
+    options.onState?.();
+    options.onReadOnly?.(problems);
+  }
+
+  /** End a composition the way a tap elsewhere would, keeping focus and keyboard. */
+  function endComposition(editor: EditorView) {
+    editor.dom.blur();
+    editor.focus();
+  }
+
+  const pictures = (list: FileList | undefined) =>
+    [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+
+  const transfers = new Plugin({
+    props: {
+      handleDOMEvents: {
+        paste(editor, event) {
+          const data = event.clipboardData;
+          if (!data) return false;
+          const html = data.getData('text/html');
+          const text = data.getData('text/plain');
+          const files = options.uploadImage && !text ? pictures(data.files) : [];
+          if (!files.length && !cleaner && html && hasOfficeMarks(html)) {
+            // The cleaner is still loading: paste once it is here.
+            event.preventDefault();
+            if (editor.composing) endComposition(editor);
+            const paste = (loaded?: Cleaner) => {
+              cleaner = loaded;
+              pasteLate(html, text, event);
+            };
+            void loadCleaner().then(paste, () => paste());
+            return true;
+          }
+          if (!files.length && (android || !editor.composing || (!html && !text))) return false;
+          // ProseMirror would leave this to the browser. Ending the composition lets it go the usual way.
+          event.preventDefault();
+          if (editor.composing) endComposition(editor);
+          if (files.length) addPhotos(files);
+          else clock.set(() => pasteLate(html, text, event), PASTE_SETTLE_MS);
+          return true;
+        },
+        drop(editor, event) {
+          const files = options.uploadImage ? pictures(event.dataTransfer?.files) : [];
+          if (!files.length) return false;
+          event.preventDefault();
+          const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (at)
+            editor.dispatch(
+              editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at.pos))),
+            );
+          addPhotos(files);
+          return true;
+        },
+      },
+    },
+  });
+
+  const images = {
+    resolveAsset: options.resolveAsset ?? null,
+    missing: options.missingPhotoLabel ?? '',
+  };
+  const host = options.props ?? {};
+  const props: Partial<DirectEditorProps> = {
+    ...host,
+    transformPastedHTML: (html, editor) =>
+      cleanPasted(
+        host.transformPastedHTML ? host.transformPastedHTML.call(undefined, html, editor) : html,
+      ),
+    ...(links ? {} : { transformPasted: stripLinks }),
+  };
+  const parts = { images, props };
+  const start = detach(doc);
+  const unreadable = inspect(fragmentIn(start, body), links);
+  if (!options.readOnly && unreadable.length === 0 && !options.isReadOnly?.()) {
+    view = createEditor(mount, body, {
+      ...parts,
+      plugins: [transfers, finder()],
+      after: [uploads.plugin(), pictureWatch(), events()],
+      quiet: () => quiet,
+    });
+    shown = new Set(sources());
+  } else {
+    // Bound to a throwaway document first, then locked: the real one is never handed over.
+    view = createEditor(mount, new Y.Doc().getXmlFragment('body'), parts);
+    lock(unreadable, start);
+  }
+
+  function textBeforeCursor() {
+    const { $from } = view.state.selection;
+    return $from.parent.textBetween(0, $from.parentOffset);
+  }
+
+  /**
+   * A cursor position as "after this character of this line's text", which a remote append does not
+   * move. y-prosemirror's own mapping is not used: it ties an empty line's cursor to a neighbour.
+   */
+  function tie(pos: number): Y.RelativePosition | null {
+    const $pos = view.state.doc.resolve(pos);
+    if (!$pos.parent.isTextblock) return null;
+    let element: Y.XmlFragment = body;
+    // The line of an empty note is only shown, not in the document yet.
+    for (let depth = 0; element && depth < $pos.depth; depth++) {
+      element = element.get($pos.index(depth)) as Y.XmlElement;
+    }
+    const text = element?.length > 0 ? (element.get(0) as Y.XmlElement | Y.XmlText) : null;
+    return text instanceof Y.XmlText
+      ? Y.createRelativePositionFromTypeIndex(text, $pos.parentOffset, -1)
+      : null;
+  }
+
+  /** The editor position of a tied cursor, or null when its line is gone. */
+  function find(tied: Y.RelativePosition, within: PMNode = view.state.doc): number | null {
+    const at = Y.createAbsolutePositionFromRelativePosition(tied, doc);
+    if (!(at?.type instanceof Y.XmlText) || !(at.type.parent instanceof Y.XmlElement)) return null;
+    const indices: number[] = [];
+    for (
+      let child: Y.XmlElement = at.type.parent;
+      (child as unknown) !== body;
+      child = child.parent as Y.XmlElement
+    ) {
+      const index = (child.parent as Y.XmlFragment | null)?.toArray().indexOf(child) ?? -1;
+      if (index < 0) return null;
+      indices.unshift(index);
+    }
+    let node = within;
+    let start = 0;
+    for (const index of indices) {
+      for (let i = 0; i < index; i++) start += node.child(i).nodeSize;
+      node = node.child(index);
+      start += 1;
+    }
+    return start + Math.min(at.index, node.content.size);
+  }
+
+  function holdSelection() {
+    const { selection } = view.state;
+    if (!(selection instanceof TextSelection)) return null;
+    const anchor = tie(selection.anchor);
+    const head = tie(selection.head);
+    return anchor && head ? { anchor, head } : null;
+  }
+
+  function restoreSelection(held: ReturnType<typeof holdSelection>) {
+    if (!held) return;
+    const anchor = find(held.anchor);
+    const head = find(held.head);
+    // Gone with its line: y-prosemirror's choice stands.
+    if (anchor === null || head === null) return;
+    const next = TextSelection.between(
+      view.state.doc.resolve(anchor),
+      view.state.doc.resolve(head),
+    );
+    if (!next.eq(view.state.selection))
+      view.dispatch(view.state.tr.setSelection(next).setMeta(AFTER_REMOTE, true));
+  }
+
+  function apply() {
+    clock.clear(timer);
+    timer = undefined;
+    if (!held || readOnly) return;
+    const copy = remote.peek();
+    if (!copy) return void (held = 0);
+    const problems = inspect(fragmentIn(copy, body), links);
+    if (problems.length > 0) return lock(problems, copy);
+    held = 0;
+    const selection = holdSelection();
+    const before = textBeforeCursor();
+    applying = true;
+    try {
+      remote.apply();
+    } finally {
+      applying = false;
+    }
+    order.applied();
+    if (options.isReadOnly?.()) return lock([], detach(doc));
+    restoreSelection(selection);
+    options.onApplied?.(before, textBeforeCursor());
+    // Two devices can between them delete every block. The line is only shown until something is typed.
+    if (view.state.doc.childCount === 0) {
+      quiet = true;
+      view.dispatch(view.state.tr.insert(0, nodes.line.create()));
+      quiet = false;
+    }
+  }
+
+  /** Whether what is held rewrites the line the cursor is in. */
+  function touchesCursorLine(copy: Y.Doc): boolean {
+    const tied = tie(view.state.selection.head);
+    const here = tied && Y.createAbsolutePositionFromRelativePosition(tied, doc)?.type;
+    if (!(here instanceof Y.XmlText)) return true;
+    const there = Y.createAbsolutePositionFromRelativePosition(
+      Y.createRelativePositionFromTypeIndex(here, 0),
+      copy,
+    )?.type;
+    if (!(there instanceof Y.XmlText) || there._item?.deleted) return true;
+    const look = (text: Y.XmlText) =>
+      JSON.stringify([text.toDelta(), (text.parent as Y.XmlElement).getAttributes()]);
+    return look(here) !== look(there);
+  }
+
+  /** Input has rested with a composition still open. */
+  function applyUnderComposition() {
+    // Read in what the keyboard last put on screen.
+    (view as unknown as { domObserver?: { forceFlush(): void } }).domObserver?.forceFlush();
+    const copy = remote.peek();
+    if (!copy) return void (held = 0);
+    // Elsewhere in the note: the composing line's DOM stays as it is and the composition lives on.
+    if (!touchesCursorLine(copy) && inspect(fragmentIn(copy, body), links).length === 0)
+      return apply();
+    endComposition(view);
+    composition = false;
+    timer = clock.set(apply, PASTE_SETTLE_MS);
+  }
+
+  function schedule() {
+    clock.clear(timer);
+    timer = undefined;
+    if (!held || readOnly) return;
+    if (composition) {
+      timer = clock.set(applyUnderComposition, Math.max(lastInput + REST_MS - clock.now(), 0));
+      return;
+    }
+    const due = Math.min(lastInput + QUIET_MS, heldSince + MAX_HOLD_MS);
+    // view.composing lags behind the event by one listener, so it is asked only when the time has come.
+    timer = clock.set(
+      () => {
+        if (!view.composing) apply();
+        else timer = clock.set(schedule, QUIET_MS);
+      },
+      Math.max(due - clock.now(), 0),
+    );
+  }
+
+  function remoteArrived() {
+    if (!held) heldSince = clock.now();
+    held += 1;
+    const copy = remote.peek();
+    if (!copy) return;
+    if (readOnly) return lock(readOnly, copy);
+    if (touchesCursorLine(copy)) order.waiting(copy);
+    schedule();
+  }
+
+  const watch = (event: Event) => {
+    if (event.type === 'blur') composition = false;
+    else {
+      lastInput = clock.now();
+      if (event.type === 'compositionstart' || event.type === 'compositionupdate')
+        composition = true;
+      if (event.type === 'compositionend') {
+        composition = false;
+        // The time limit counts time outside composition only.
+        heldSince = lastInput;
+      }
+    }
+    if (held) schedule();
+  };
+  const watched = [
+    'compositionstart',
+    'compositionupdate',
+    'compositionend',
+    'beforeinput',
+    'input',
+    'keydown',
+    'blur',
+  ];
+  for (const type of watched) view.dom.addEventListener(type, watch, true);
+
+  const unsubscribe = options.remote?.subscribe?.(remoteArrived);
+  // Something may have arrived before the note was opened.
+  if (options.remote?.peek()) remoteArrived();
+
+  return {
+    view,
+    get isEditable() {
+      return view.editable;
+    },
+    on(event, listener) {
+      let set = listeners.get(event);
+      if (!set) listeners.set(event, (set = new Set()));
+      set.add(listener);
+    },
+    off: (event, listener) => void listeners.get(event)?.delete(listener),
+    get readOnly() {
+      return readOnly;
+    },
+    get held() {
+      return held;
+    },
+    receive(update: Uint8Array) {
+      queue.push(update);
+      remoteArrived();
+    },
+    remoteArrived,
+    flush() {
+      if (!composing()) apply();
+    },
+    find(words: readonly string[]) {
+      const lower = words.map((w) => w.toLocaleLowerCase()).filter(Boolean);
+      view.dispatch(view.state.tr.setMeta(findKey, lower));
+      if (lower.length) view.dom.querySelector('.found')?.scrollIntoView?.({ block: 'center' });
+    },
+    refreshImages() {
+      for (const load of [...(waiting.get(view) ?? [])]) load();
+    },
+    addPhotos: (files) => addPhotos(files),
+    pendingUploads: () => storage.pendingCount(),
+    whenUploadsSettled: () => storage.whenSettled(),
+    focusEnd() {
+      view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)).scrollIntoView());
+      view.focus();
+    },
+    imageSources: sources,
+    link: links ? noteLink(() => view) : null,
+    destroy() {
+      clock.clear(timer);
+      unsubscribe?.();
+      // The document is the host's: it keeps its own client id.
+      order.applied();
+      for (const type of watched) view.dom.removeEventListener(type, watch, true);
+      destroyUploads(storage);
+      view.destroy();
+    },
+  };
+}

@@ -1,0 +1,181 @@
+import { expect, test, devices } from '@playwright/test';
+import type { CDPSession, Page } from '@playwright/test';
+
+/**
+ * Korean composition in the note editor, through CDP `Input.imeSetComposition`, alone and while
+ * another device writes. Chromium only (CDP).
+ */
+test.skip(({ browserName, isMobile }) => browserName !== 'chromium' || isMobile, 'CDP only');
+
+/** Each inner array is one syllable as a 2-set keyboard builds it. */
+const HANGEUL = [
+  ['ㅎ', '하', '한'],
+  ['ㄱ', '그', '글'],
+];
+const GANADARA = [
+  ['ㄱ', '가'],
+  ['ㄴ', '나'],
+  ['ㄷ', '다'],
+  ['ㄹ', '라'],
+];
+
+async function compose(session: CDPSession, text: string) {
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'rawKeyDown',
+    windowsVirtualKeyCode: 229,
+    key: 'Process',
+  });
+  await session.send('Input.imeSetComposition', {
+    text,
+    selectionStart: text.length,
+    selectionEnd: text.length,
+  });
+}
+const commit = (session: CDPSession, text: string) => session.send('Input.insertText', { text });
+
+async function hangul(page: Page, session: CDPSession, syllables: string[][], gap = 15) {
+  for (const steps of syllables) {
+    for (const step of steps) {
+      await compose(session, step);
+      await page.waitForTimeout(gap);
+    }
+    await commit(session, steps.at(-1)!);
+  }
+}
+
+const lines = (page: Page) =>
+  page.locator('.rcm-note .ProseMirror').evaluate((root) =>
+    [...root.querySelectorAll('[data-content], td')].map((cell) => {
+      const kind = cell.closest<HTMLElement>('[data-line]')?.dataset.kind;
+      const name = cell.tagName === 'TD' ? 'td' : kind === 'body' ? '' : kind;
+      return (name ? `${name}:` : '') + cell.textContent;
+    }),
+  );
+
+async function open(page: Page) {
+  await page.goto('/note.html');
+  await page.waitForFunction(() => !!window.__rcmNote);
+  await page.locator('.rcm-note .ProseMirror').click();
+  return page.context().newCDPSession(page);
+}
+const tool = (page: Page, id: string) => page.getByTestId(`rcm-toolbar-${id}`).click();
+const format = async (page: Page, id: string) => {
+  await tool(page, 'format');
+  await tool(page, id);
+};
+const remote = (page: Page, line: number, text: string) =>
+  page.evaluate(([l, t]) => window.__rcmNote!.remote(l as number, t as string), [line, text]);
+
+test('composes in lines, lists and a checklist', async ({ page }) => {
+  const session = await open(page);
+  await hangul(page, session, HANGEUL);
+  await page.keyboard.press('Enter');
+  await format(page, 'bulletList');
+  await hangul(page, session, HANGEUL);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await tool(page, 'checklist');
+  await hangul(page, session, GANADARA);
+  await page.locator('.task-box').click();
+  await page.keyboard.press('Enter');
+  await hangul(page, session, HANGEUL);
+  expect(await lines(page)).toEqual(['한글', 'bullet:한글', 'check:가나다라', 'check:한글']);
+});
+
+test('keeps every jamo through Backspace', async ({ page }) => {
+  const session = await open(page);
+  for (const step of ['ㄱ', '가', '갑', '값', '갑', '가', 'ㄱ', '']) await compose(session, step);
+  await hangul(page, session, [['ㄱ', '가', '갑', '값']]);
+  await page.keyboard.press('Backspace');
+  await hangul(page, session, [['ㄷ', '다', '달', '닭']]);
+  expect(await lines(page)).toEqual(['닭']);
+});
+
+test('keeps a syllable whole around bold and a table cell', async ({ page }) => {
+  const session = await open(page);
+  await compose(session, '가');
+  await format(page, 'bold');
+  await hangul(page, session, [
+    ['ㄴ', '나'],
+    ['ㄷ', '다'],
+  ]);
+  await expect(page.locator('.rcm-note .ProseMirror strong')).toHaveText('나다');
+  await page.keyboard.press('Enter');
+  await tool(page, 'table');
+  await hangul(page, session, HANGEUL);
+  await page.keyboard.press('Tab');
+  await hangul(page, session, GANADARA);
+  expect((await lines(page)).filter((line) => line.startsWith('td:') && line !== 'td:')).toEqual([
+    'td:한글',
+    'td:가나다라',
+  ]);
+});
+
+test("shows another device's text after a composition, without breaking it", async ({ page }) => {
+  const session = await open(page);
+  await page.keyboard.type('첫');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('둘');
+  await compose(session, 'ㅎ');
+  await remote(page, 0, ' 원격');
+  await compose(session, '하');
+  // Held while the hand is on a syllable.
+  expect((await lines(page))[0]).toBe('첫');
+  await compose(session, '한');
+  await commit(session, '한');
+  await expect.poll(() => lines(page)).toEqual(['첫 원격', '둘한']);
+});
+
+test('shows it under an open composition after a rest, on another line', async ({ page }) => {
+  const session = await open(page);
+  await page.keyboard.type('첫');
+  await page.keyboard.press('Enter');
+  await compose(session, '하');
+  await remote(page, 0, ' 원격');
+  await expect.poll(() => lines(page), { timeout: 6000 }).toEqual(['첫 원격', '하']);
+  await compose(session, '한');
+  await commit(session, '한');
+  expect(await lines(page)).toEqual(['첫 원격', '한']);
+});
+
+test('keeps a typed word whole when another device appends at the cursor', async ({ page }) => {
+  const session = await open(page);
+  await page.keyboard.type('ab');
+  await remote(page, 0, '[원격]');
+  await hangul(page, session, HANGEUL, 150);
+  await expect.poll(() => lines(page)).toEqual(['ab한글[원격]']);
+});
+
+test('pastes while composing and keeps the lines', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const session = await open(page);
+  await page.evaluate(() => navigator.clipboard.writeText('붙인 첫 줄\n둘째 줄'));
+  await compose(session, '한');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect.poll(() => lines(page)).toEqual(['한붙인 첫 줄', '둘째 줄']);
+  await hangul(page, session, GANADARA);
+  expect(await lines(page)).toEqual(['한붙인 첫 줄', '둘째 줄가나다라']);
+});
+
+test('opens a menu above the keyboard bar without leaving the note', async ({ browser }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await context.newPage();
+  await page.goto('/note.html');
+  await page.locator('.rcm-note .ProseMirror').tap();
+  await page.keyboard.type('첫');
+  const editing = () =>
+    page.evaluate(() => document.activeElement?.classList.contains('ProseMirror'));
+  await page.getByTestId('rcm-bar-format').tap();
+  const menu = page.getByTestId('rcm-bar-format-menu');
+  await expect(menu).toBeVisible();
+  expect(await editing()).toBe(true);
+  const box = (await menu.boundingBox())!;
+  const bar = (await page.getByTestId('rcm-keyboard-bar').boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height / 2);
+  await page.getByTestId('rcm-bar-heading').tap();
+  await expect(menu).toHaveCount(0);
+  expect(await editing()).toBe(true);
+  expect(await lines(page)).toEqual(['heading:첫']);
+  await context.close();
+});

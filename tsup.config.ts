@@ -27,6 +27,15 @@ const shared: Options = {
   ],
 };
 
+// The host and the note editor must share one copy of these.
+const noteExternal: Options['external'] = [
+  ...(shared.external ?? []),
+  'yjs',
+  'y-prosemirror',
+  'y-protocols',
+  /^prosemirror-/,
+];
+
 export default defineConfig([
   // Framework-agnostic entries: no React, no client directive (usable from RSC / Node).
   {
@@ -62,6 +71,17 @@ export default defineConfig([
     splitting: false,
     banner: { js: '"use client";' },
   },
+  // Note mode: its own client bundle. The ESM build is split, so the paste cleaner it shares with
+  // the other modes loads on its own; the CJS build is not, because tsup then puts "use strict"
+  // ahead of the banner (see the React entries).
+  ...(['esm', 'cjs'] as const).map((format): Options => ({
+    ...shared,
+    format: [format],
+    splitting: format === 'esm',
+    entry: { note: 'src/note/index.ts' },
+    banner: { js: '"use client";' },
+    external: noteExternal,
+  })),
   // listgrid adapter: a client component importing `RcmEditor` from
   // `@rchemist/editor/react`, so that subpath stays external (no second RcmEditor copy).
   {

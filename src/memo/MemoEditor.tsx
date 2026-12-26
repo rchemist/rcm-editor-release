@@ -12,7 +12,8 @@ import { resolveMemoLabels } from './labels';
 import type { MemoLabels } from './labels';
 import { SelectionMenu } from './SelectionMenu';
 import type { SelectionMenuItem } from './SelectionMenu';
-import { KeyboardBar, defaultMemoBarItems } from './KeyboardBar';
+import { KeyboardBar, defaultMemoBarItems, defaultMemoToolbarItems } from './KeyboardBar';
+import { tiptapLink } from './tiptapLink';
 import type { MemoBarItem } from './KeyboardBar';
 import { MemoToolbar } from './Toolbar';
 
@@ -325,7 +326,8 @@ export const MemoEditor = forwardRef<MemoEditorHandle, MemoEditorProps>(function
           editor={editor}
           labels={resolved}
           mode={toolbar}
-          items={toolbarItems}
+          items={toolbarItems ?? defaultMemoToolbarItems(resolved)}
+          link={tiptapLink(editor)}
           sticky={toolbarSticky}
         />
       )}

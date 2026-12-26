@@ -1,14 +1,14 @@
 import { useEffect, useRef } from 'react';
-import type { Editor } from '@tiptap/core';
+import type { BarEditor } from './barEditor';
 
 /** What a mounted bar offers to the items it runs (`MemoBarItem.run` only gets the editor). */
 export type OnFiles = (files: File[]) => void;
-type Host<T> = WeakMap<Editor, T[]>;
+type Host<T> = WeakMap<BarEditor, T[]>;
 
 const choosers: Host<(onFiles: OnFiles) => void> = new WeakMap();
 const linkOpeners: Host<() => void> = new WeakMap();
 
-function register<T>(host: Host<T>, editor: Editor, value: T): () => void {
+function register<T>(host: Host<T>, editor: BarEditor, value: T): () => void {
   host.set(editor, [...(host.get(editor) ?? []), value]);
   return () =>
     void host.set(
@@ -18,23 +18,23 @@ function register<T>(host: Host<T>, editor: Editor, value: T): () => void {
 }
 
 /** Opens the file chooser of the bar mounted last. */
-export function chooseFiles(editor: Editor, onFiles: OnFiles): void {
+export function chooseFiles(editor: BarEditor, onFiles: OnFiles): void {
   choosers.get(editor)?.at(-1)?.(onFiles);
 }
 
 /** Toggles the link row of the mounted toolbar. */
-export function openLinkEditor(editor: Editor): void {
+export function openLinkEditor(editor: BarEditor): void {
   linkOpeners.get(editor)?.at(-1)?.();
 }
 
-export function useLinkOpener(editor: Editor, open: () => void): void {
+export function useLinkOpener(editor: BarEditor, open: () => void): void {
   const latest = useRef(open);
   latest.current = open;
   useEffect(() => register(linkOpeners, editor, () => latest.current()), [editor]);
 }
 
 /** The hidden image file input of a bar. */
-export function FileChooser({ editor, testId }: { editor: Editor; testId: string }) {
+export function FileChooser({ editor, testId }: { editor: BarEditor; testId: string }) {
   const input = useRef<HTMLInputElement>(null);
   const onFiles = useRef<OnFiles | null>(null);
 

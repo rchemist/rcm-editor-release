@@ -51,10 +51,12 @@ export function App() {
 | `./listgrid`   | listgrid `MarkdownEditor` 자리에 꽂는 `RcmListgridEditor`, `createListgridEditor`                  |
 | `./docparser`  | docparser tiptap JSON 가져오기(`fromDocparser`, `createDocparserAssetResolver`)                    |
 | `./memo`       | 도구 막대 없는 메모형 편집기 `<MemoEditor />`(선택 메뉴·자판 단추 줄·사진 설명·링크 카드)          |
+| `./note`       | Yjs에 묶이는 노트 편집기 `<NoteEditor />`(줄·체크·표·사진, 병합)                                   |
 | `./styles.css` | 에디터·툴바·미리보기 스타일                                                                        |
 
 ## 가이드
 
+- [노트 모드](./docs/note.md) — `<NoteEditor />`, Yjs 병합, 원격 인터페이스, 사진
 - [메모 모드](./docs/memo.md) — `<MemoEditor />`, 메모 스키마, 사진·링크 카드·선택 메뉴·자판 단추 줄
 - [확장 포인트](./docs/extending.md) — 확장 추가·교체, 툴바 구성, 라벨, 테마, 에디터 인스턴스 접근, `htmlPolicy`, raw HTML 보존
 - [업로드 레시피](./docs/upload-recipes.md) — presigned URL, 자체 서버 multipart POST, 인라인 base64, listgrid 어댑터

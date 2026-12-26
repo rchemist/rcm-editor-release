@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Editor } from '@tiptap/core';
-import type {} from '@tiptap/starter-kit';
+import type { BarEditor, LinkTarget } from './barEditor';
 import type { MemoLabels } from './labels';
 import { MEMO_ICONS } from './icons';
 
@@ -21,7 +20,12 @@ function safeHref(value: string): string | null {
  * Link editing shared by the selection menu and the toolbar: edit/remove actions on a link, else
  * the address input. `rows` renders below the buttons of the owner; test ids start with `testId`.
  */
-export function useLinkEditing(editor: Editor, labels: MemoLabels, testId: string) {
+export function useLinkEditing(
+  editor: BarEditor,
+  target: LinkTarget,
+  labels: MemoLabels,
+  testId: string,
+) {
   /** Link row: closed, the edit/remove actions, or the address input. */
   const [row, setRow] = useState<'closed' | 'actions' | 'input'>('closed');
   const [url, setUrl] = useState('');
@@ -33,11 +37,10 @@ export function useLinkEditing(editor: Editor, labels: MemoLabels, testId: strin
     return () => void editor.off('selectionUpdate', reset);
   }, [editor]);
 
-  const href = String(editor.getAttributes('link').href ?? '');
-  const linked = editor.isActive('link');
+  const linked = target.isLinked();
 
   const openInput = () => {
-    setUrl(href);
+    setUrl(target.href());
     setInvalid(false);
     setRow('input');
   };
@@ -48,7 +51,7 @@ export function useLinkEditing(editor: Editor, labels: MemoLabels, testId: strin
   };
   const toggle = () => {
     if (row !== 'closed') close();
-    else if (linked) setRow('actions');
+    else if (target.isLinked()) setRow('actions');
     else openInput();
   };
   const apply = () => {
@@ -58,23 +61,11 @@ export function useLinkEditing(editor: Editor, labels: MemoLabels, testId: strin
       return;
     }
     close();
-    const chain = editor.chain().focus();
-    if (linked) chain.extendMarkRange('link').setLink({ href: next });
-    else if (editor.state.selection.empty) {
-      // Nothing selected: the address becomes the link text, and typing goes on unlinked.
-      chain
-        .insertContent({
-          type: 'text',
-          text: next,
-          marks: [{ type: 'link', attrs: { href: next } }],
-        })
-        .unsetMark('link');
-    } else chain.setLink({ href: next });
-    chain.run();
+    target.apply(next);
   };
   const remove = () => {
     close();
-    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    target.remove();
   };
 
   const button = (id: string, label: string, icon: ReactNode, onClick: () => void) => (

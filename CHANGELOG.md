@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- 노트 모드 `@rchemist/editor/note`와 `@rchemist/editor/note.css`: Yjs 조각에 묶이는 평평한 노트 편집기 `<NoteEditor />`·`openNote()`. 줄(제목·소제목·글머리·번호·체크), 표, 호스트 ID 사진. 다른 기기의 변경은 입력하는 동안 보류하고, 모르는 내용은 복사본에서 읽기 전용으로 보여줍니다. 막대·선택 메뉴·붙여넣기 정리·업로드는 메모 모드와 같은 부품입니다. `yjs`·`y-prosemirror`는 이 서브패스만의 선택 peer입니다. 안내: [docs/note.md](./docs/note.md).
+- 노트 막대의 묶음 메뉴 `noteBarMenu`와 기본 항목 `noteBarItems.format`·`noteBarItems.tableMenu`.
+- 막대 항목(`MemoBarItem`)의 선택 필드 `title`(도움말)·`shortcut`(단축키 표시), 단추를 직접 그리는 `render`·`state`.
+- npm 패키지에 `docs/`를 넣었습니다. README의 안내 링크가 설치본에서도 열립니다.
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

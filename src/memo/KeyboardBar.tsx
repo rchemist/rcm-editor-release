@@ -1,21 +1,90 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import type { Editor } from '@tiptap/core';
 import type {} from '@tiptap/starter-kit';
 import type {} from '../extensions/upload';
 import type { MemoLabels } from './labels';
 import { MEMO_ICONS } from './icons';
-import { isCoarsePointer, useEditorFocus } from './SelectionMenu';
+import { isCoarsePointer, useEditorFocus } from './SelectionShell';
+import type { BarEditor } from './barEditor';
 import { FileChooser, chooseFiles, openLinkEditor } from './barHost';
 import type { OnFiles } from './barHost';
+import { describeShortcut } from './shortcut';
 
-export interface MemoBarItem {
+/** What a bar hands to an item that draws its own button (`MemoBarItem.render`). */
+export interface MemoBarSlot<E extends BarEditor = Editor> {
+  editor: E;
+  /** Prefix of the bar's test ids. */
+  prefix: string;
+  /** The bar is at the bottom of the screen: a popup opens upwards. */
+  above: boolean;
+  /** Props of the button the bar would draw, without `onClick`. */
+  button: ButtonHTMLAttributes<HTMLButtonElement>;
+}
+
+export interface MemoBarItem<E extends BarEditor = Editor> {
   id: string;
   label: string;
   icon?: ReactNode;
-  run(editor: Editor): void;
-  isActive?(editor: Editor): boolean;
-  isDisabled?(editor: Editor): boolean;
+  run(editor: E): void;
+  isActive?(editor: E): boolean;
+  isDisabled?(editor: E): boolean;
+  /** Left out of the bar while true (e.g. table actions outside a table). */
+  isHidden?(editor: E): boolean;
+  /** Tooltip (default: `label`). */
+  title?: string;
+  /**
+   * The key that does the same, as a ProseMirror key name (`Shift-Mod-t`). Shown in the tooltip the
+   * way the platform writes it; it binds nothing.
+   */
+  shortcut?: string;
+  /** Draws the button itself, e.g. one that opens a menu. `run` is then not called by the bar. */
+  render?(slot: MemoBarSlot<E>): ReactNode;
+  /** What `render` shows: with a bar that re-renders on changes only, a new value re-renders it. */
+  state?(editor: E): string;
+}
+
+/** The button of an item in a bar. */
+export function barButton<E extends BarEditor>(
+  item: MemoBarItem<E>,
+  editor: E,
+  bar: { prefix: string; above: boolean },
+  props: ButtonHTMLAttributes<HTMLButtonElement>,
+): ReactNode {
+  const shortcut = item.shortcut ? describeShortcut(item.shortcut) : undefined;
+  const title = item.title ?? item.label;
+  const button = {
+    type: 'button' as const,
+    className: 'rcm-memo-btn',
+    'data-testid': `${bar.prefix}-${item.id}`,
+    'aria-label': item.label,
+    'aria-keyshortcuts': shortcut?.aria,
+    title: shortcut ? `${title} (${shortcut.text})` : title,
+    'aria-pressed': item.isActive?.(editor),
+    ...props,
+  };
+  if (item.render) {
+    return <Fragment key={item.id}>{item.render({ editor, ...bar, button })}</Fragment>;
+  }
+  return (
+    <button key={item.id} {...button} onClick={() => item.run(editor)}>
+      {item.icon ?? item.label}
+    </button>
+  );
+}
+
+/** What the items of a bar show: a bar re-renders only when this changes. */
+export function barStates<E extends BarEditor>(
+  items: readonly MemoBarItem<E>[],
+  editor: E,
+): string {
+  return items
+    .map((item) =>
+      item.isHidden?.(editor)
+        ? '-'
+        : `${item.isActive?.(editor) ? 1 : 0}${item.isDisabled?.(editor) ? 1 : 0}${item.state?.(editor) ?? ''}`,
+    )
+    .join('');
 }
 
 const has = (editor: Editor, command: string) => command in editor.commands;
@@ -141,24 +210,54 @@ export function defaultMemoBarItems(labels: MemoLabels): MemoBarItem[] {
   ];
 }
 
+export function defaultMemoToolbarItems(labels: MemoLabels): MemoBarItem[] {
+  return [
+    memoBarItems.bold(labels),
+    memoBarItems.italic(labels),
+    memoBarItems.underline(labels),
+    memoBarItems.link(labels),
+    memoBarItems.heading(labels),
+    memoBarItems.quote(labels),
+    memoBarItems.bulletList(labels),
+    memoBarItems.orderedList(labels),
+    memoBarItems.codeBlock(labels),
+    memoBarItems.divider(labels),
+    memoBarItems.photo(labels),
+  ];
+}
+
 /** Height of what covers the bottom of the layout viewport (the on-screen keyboard). */
 function keyboardInset(): number {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
   return vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
 }
 
-export interface KeyboardBarProps {
-  editor: Editor;
+export interface KeyboardBarProps<E extends BarEditor = Editor> {
+  editor: E;
   labels: MemoLabels;
-  items?: readonly MemoBarItem[];
+  items?: readonly MemoBarItem<E>[];
   /** `auto`: only on coarse-pointer devices. */
   mode?: 'auto' | 'always';
+  /** Re-render only when an item's state changes, not on every transaction. */
+  lazy?: boolean;
 }
 
 /** Accessory bar pinned to the top of the on-screen keyboard while the editor has focus. */
-export function KeyboardBar({ editor, labels, items, mode = 'auto' }: KeyboardBarProps) {
+export function KeyboardBar<E extends BarEditor = Editor>({
+  editor,
+  labels,
+  items,
+  mode = 'auto',
+  lazy = false,
+}: KeyboardBarProps<E>) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const { focused, focusProps } = useEditorFocus(editor, rootRef);
+  // The memo buttons are the default of a tiptap editor.
+  const shown = items ?? (defaultMemoBarItems(labels) as unknown as readonly MemoBarItem<E>[]);
+  const { focused, focusProps } = useEditorFocus(
+    editor,
+    rootRef,
+    lazy ? () => barStates(shown, editor) : undefined,
+  );
   const [coarse, setCoarse] = useState(isCoarsePointer);
   const [bottom, setBottom] = useState(keyboardInset);
   useEffect(() => {
@@ -199,23 +298,20 @@ export function KeyboardBar({ editor, labels, items, mode = 'auto' }: KeyboardBa
           onMouseDown={(event) => event.preventDefault()}
           {...focusProps}
         >
-          {(items ?? defaultMemoBarItems(labels)).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="rcm-memo-btn"
-              data-testid={`rcm-bar-${item.id}`}
-              aria-label={item.label}
-              title={item.label}
-              aria-pressed={item.isActive?.(editor)}
-              disabled={item.isDisabled?.(editor)}
-              // Not on pointerdown: WebKit then sends no click for a tap.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => item.run(editor)}
-            >
-              {item.icon ?? item.label}
-            </button>
-          ))}
+          {shown
+            .filter((item) => !item.isHidden?.(editor))
+            .map((item) =>
+              barButton(
+                item,
+                editor,
+                { prefix: 'rcm-bar', above: true },
+                {
+                  disabled: item.isDisabled?.(editor),
+                  // Not on pointerdown: WebKit then sends no click for a tap.
+                  onMouseDown: (event) => event.preventDefault(),
+                },
+              ),
+            )}
         </div>
       )}
       {/* Outside the bar: opening the chooser may blur the editor and hide the bar. */}

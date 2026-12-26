@@ -19,9 +19,13 @@ export { DEFAULT_MEMO_LABELS, resolveMemoLabels } from './labels';
 export type { MemoLabels } from './labels';
 export { SelectionMenu } from './SelectionMenu';
 export type { SelectionMenuItem, SelectionMenuProps } from './SelectionMenu';
-export { KeyboardBar, defaultMemoBarItems, memoBarItems } from './KeyboardBar';
-export type { KeyboardBarProps, MemoBarItem } from './KeyboardBar';
-export { defaultMemoToolbarItems } from './Toolbar';
+export {
+  KeyboardBar,
+  defaultMemoBarItems,
+  defaultMemoToolbarItems,
+  memoBarItems,
+} from './KeyboardBar';
+export type { KeyboardBarProps, MemoBarItem, MemoBarSlot } from './KeyboardBar';
 export { MemoImage, isHostImageSrc } from '../extensions/memoImage';
 export type { MemoImageAttrs, MemoImageOptions } from '../extensions/memoImage';
 export { LinkCard, isAllowedLinkUrl } from '../extensions/linkCard';
