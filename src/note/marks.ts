@@ -4,6 +4,7 @@
 // anew, where the positions no longer find them.
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { AllSelection, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { AddMarkStep, RemoveMarkStep, ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { ySyncPluginKey } from 'y-prosemirror';
 import * as Y from 'yjs';
@@ -147,24 +148,28 @@ function ends(range: NoteRange): Ends {
 interface Place {
   /** Positions it was given or got, the current ones last. Undo can make earlier ones right again. */
   ends: Ends[];
-  /** What the host knows. */
-  told: { found: boolean; ends: Ends };
+  /** What `onChange` last told the host; `found: null` when it is to be told in any case. */
+  told: { found: boolean | null; ends: Ends };
 }
 
 /** How many earlier positions are kept, besides the ones the host gave. */
 const KEPT = 20;
 
 /**
- * Move a span along with an edit made here. What is typed at its edges stays out, but a last or first
- * syllable that is written anew (a keyboard finishing or correcting it) stays in.
+ * Move a span along with an edit made here; the same span back when the edit is elsewhere and moves
+ * nothing. What is typed at its edges stays out, but a last or first syllable that is written anew (a
+ * keyboard finishing or correcting it) stays in.
  */
-function follow(tr: Transaction, span: Span): Span | null {
+function follow(tr: Transaction, span: Span): { span: Span | null; touched: boolean } {
   let { from, to } = span;
+  let touched = false;
   tr.mapping.maps.forEach((map, i) => {
-    const doc = tr.docs[i]!;
     let start = map.map(from, 1);
     let end = map.map(to, -1);
     map.forEach((a, b, c, d) => {
+      if (b < from || a > to) return;
+      touched = true;
+      const doc = tr.docs[i]!;
       const size = Math.min(b - a, d - c);
       if (!size || !doc.resolve(a).sameParent(doc.resolve(b))) return;
       if (b === to && a > from) end = c + size;
@@ -173,8 +178,23 @@ function follow(tr: Transaction, span: Span): Span | null {
     from = start;
     to = end;
   });
-  return words(tr.doc, from, to);
+  if (touched) return { span: words(tr.doc, from, to), touched };
+  return { span: from === span.from ? span : { from, to }, touched };
 }
+
+/** Whether an edit only changes text inside lines, which leaves the characters around it as they are. */
+const typed = (tr: Transaction): boolean =>
+  tr.steps.every((step, i) => {
+    if (step instanceof AddMarkStep || step instanceof RemoveMarkStep) return true;
+    if (!(step instanceof ReplaceStep)) return false;
+    const { from, to, slice } = step;
+    const doc = tr.docs[i]!;
+    return (
+      doc.resolve(from).parent.isTextblock &&
+      doc.resolve(from).sameParent(doc.resolve(to)) &&
+      (slice.size === 0 || slice.content.firstChild!.isText)
+    );
+  });
 
 interface Shown {
   spans: ReadonlyMap<string, Span>;
@@ -182,6 +202,7 @@ interface Shown {
 }
 
 export interface MarkHost {
+  doc: Y.Doc;
   view(): EditorView;
   /** The fragment that is on screen: the note's own, or the one in the copy of a locked note. */
   body(): Y.XmlFragment;
@@ -197,21 +218,43 @@ export function noteMarks(host: MarkHost) {
   const key = new PluginKey<Shown>('marks');
   let places = new Map<string, Place>();
   let current: string | null = null;
+  /** The document as typing left it, while the positions have not been checked against it. */
+  let unchecked: PMNode | null = null;
+  /** The edit at hand wrote lines anew. */
+  let rewritten = false;
 
+  const draw = (id: string, { from, to }: Span) =>
+    Decoration.inline(
+      from,
+      to,
+      {
+        // An element for each, so that marks can overlap.
+        nodeName: 'span',
+        class: id === current ? 'rcm-note-mark rcm-note-mark-current' : 'rcm-note-mark',
+        'data-mark': id,
+      },
+      { id },
+    );
   const show = (doc: PMNode, spans: ReadonlyMap<string, Span>): Shown => ({
     spans,
     drawn: DecorationSet.create(
       doc,
-      [...spans].map(([id, { from, to }]) =>
-        Decoration.inline(from, to, {
-          // An element for each, so that marks can overlap.
-          nodeName: 'span',
-          class: id === current ? 'rcm-note-mark rcm-note-mark-current' : 'rcm-note-mark',
-          'data-mark': id,
-        }),
-      ),
+      [...spans].map(([id, span]) => draw(id, span)),
     ),
   });
+  /** After an edit made here: runs for every key, so only what the edit touches is drawn anew. */
+  function move(tr: Transaction, shown: Shown): Shown {
+    const spans = new Map<string, Span>();
+    let drawn = shown.drawn.map(tr.mapping, tr.doc);
+    for (const [id, before] of shown.spans) {
+      const { span, touched } = follow(tr, before);
+      if (span) spans.set(id, span);
+      if (!touched) continue;
+      drawn = drawn.remove(drawn.find(undefined, undefined, (spec) => spec.id === id));
+      if (span) drawn = drawn.add(tr.doc, [draw(id, span)]);
+    }
+    return { spans, drawn };
+  }
 
   /** Read the places from the document. `undone`: this device's own undo or redo changed it. */
   function read(doc: PMNode, undone: boolean): Map<string, Span> {
@@ -233,6 +276,7 @@ export function noteMarks(host: MarkHost) {
   }
 
   function report() {
+    check();
     const { spans } = key.getState(host.view().state)!;
     const changed: NoteMarkChange[] = [];
     for (const [id, place] of places) {
@@ -247,6 +291,7 @@ export function noteMarks(host: MarkHost) {
 
   /** The document holds the change now. `own`: it was made here, so new positions are ours to give. */
   function settle(own: boolean) {
+    unchecked = null;
     if (!places.size) return;
     const { doc } = host.view().state;
     const { spans } = key.getState(host.view().state)!;
@@ -270,6 +315,19 @@ export function noteMarks(host: MarkHost) {
     if (news) host.later(report);
   }
 
+  /**
+   * Typing leaves the positions right but for rare cases ("a" typed before "ab" can be the second "a"
+   * for Yjs), so they are checked when it rests, and before anything else than this editor writes into
+   * the document: undo and other devices' changes start from them.
+   */
+  function check() {
+    if (unchecked && unchecked === host.view().state.doc) settle(true);
+  }
+  const beforeOthers = (transaction: Y.Transaction) => {
+    if (transaction.origin !== ySyncPluginKey) check();
+  };
+  host.doc.on('beforeTransaction', beforeOthers);
+
   const redraw = (spans: ReadonlyMap<string, Span>) => {
     const view = host.view();
     view.dispatch(view.state.tr.setMeta(key, spans));
@@ -284,18 +342,22 @@ export function noteMarks(host: MarkHost) {
         if (given) return show(tr.doc, given);
         if (!tr.docChanged || !places.size) return shown;
         // y-prosemirror replaces the whole document: its steps say nothing about places.
-        if (tr.getMeta(ySyncPluginKey)) return show(tr.doc, read(tr.doc, !host.applying()));
-        const spans = new Map<string, Span>();
-        for (const [id, span] of shown.spans) {
-          const next = follow(tr, span);
-          if (next) spans.set(id, next);
+        if (tr.getMeta(ySyncPluginKey)) {
+          rewritten = true;
+          return show(tr.doc, read(tr.doc, !host.applying()));
         }
-        return show(tr.doc, spans);
+        if (!typed(tr)) rewritten = true;
+        return move(tr, shown);
       },
     },
     view: () => ({
       update(view, previous) {
-        if (view.state.doc !== previous.doc) settle(!host.applying());
+        if (view.state.doc === previous.doc || !places.size) return;
+        const now = rewritten || host.applying();
+        rewritten = false;
+        if (now) return settle(!host.applying());
+        unchecked = view.state.doc;
+        host.later(report);
       },
     }),
     props: {
@@ -326,8 +388,8 @@ export function noteMarks(host: MarkHost) {
 
   return {
     plugin,
+    check,
     settle,
-    report,
     /** The selected words, or null when no text is selected. */
     selected(): NoteSelectionRange | null {
       const { doc, selection } = host.view().state;
@@ -337,7 +399,12 @@ export function noteMarks(host: MarkHost) {
     },
     /** Where a range is in `doc`, which shows `body()`. */
     locate: (range: NoteRange, doc: PMNode) => layout(host.body(), doc).span(ends(range)),
+    destroy() {
+      report();
+      host.doc.off('beforeTransaction', beforeOthers);
+    },
     set(marks: readonly NoteMark[]): NoteMarkState[] {
+      check();
       const { doc } = host.view().state;
       const before = places;
       const kept = key.getState(host.view().state)!.spans;
@@ -365,6 +432,8 @@ export function noteMarks(host: MarkHost) {
         settle(host.view().editable);
       }
       const { spans } = key.getState(host.view().state)!;
+      // The answer says "not found": words that arrive before the next report are news all the same.
+      for (const [id, { told }] of places) if (told.found && !spans.has(id)) told.found = null;
       return [...places.keys()].map((id) => ({ id, found: spans.has(id) }));
     },
     show(id: string | null): boolean {

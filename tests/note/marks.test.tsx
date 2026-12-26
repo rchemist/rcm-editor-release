@@ -136,6 +136,21 @@ describe('marks', () => {
     expect(reopened(side.doc, side.stored.values())).toBe('했다');
   });
 
+  it('are found again when an undo or an arrival comes before typing rests', () => {
+    const side = marked(noteDoc(1, 'aab x'), 'ab');
+    const b = open(copyOf(side.doc, 2));
+    typeAfter(b.view, 'x', '!');
+    // For Yjs this can be another "a" than the one typed.
+    side.view.dispatch(side.view.state.tr.insertText('a', after(side.view, 'aab') - 2));
+    exchange(side, b);
+    expect(drawn(side)).toBe('ab');
+    side.view.dispatch(side.view.state.tr.insertText('b', after(side.view, 'aab')));
+    commands.undo(side.view.state, side.view.dispatch);
+    expect(drawn(side)).toBe('ab');
+    side.rest();
+    expect(reopened(side.doc, side.stored.values())).toBe('ab');
+  });
+
   it('overlap', () => {
     const side = open(noteDoc(1, '하나 둘 셋'));
     side.note.setMarks([mark(side, '하나 둘', 'a'), mark(side, '둘 셋', 'b')]);
@@ -213,6 +228,37 @@ describe('marks', () => {
     expect([drawn(a, 'a'), drawn(a, 'b')]).toEqual(['여!기', '새 글']);
     // Only the device that made the edit gives new positions.
     expect(a.stored.get('a')!.from).toEqual(a.given.from);
+  });
+
+  it.each([0, QUIET_MS * 2])('tell of words that arrive %i ms after their mark', (gap) => {
+    const doc = noteDoc(1, '글');
+    const b = open(copyOf(doc, 2));
+    typeAfter(b.view, '글', ' 여기');
+    const given = mark(b, '여기');
+    const onMarksChange = vi.fn();
+    const a = open(doc, { onMarksChange });
+    expect(a.note.setMarks([given])).toEqual([{ id: 'a', found: false }]);
+    a.clock.advance(gap);
+    a.note.receive(Y.encodeStateAsUpdate(b.doc));
+    a.note.flush();
+    a.clock.advance(QUIET_MS);
+    expect(onMarksChange).toHaveBeenLastCalledWith([{ ...given, found: true }]);
+    const calls = onMarksChange.mock.calls.length;
+    a.note.setMarks([given]);
+    a.clock.advance(QUIET_MS);
+    expect(onMarksChange).toHaveBeenCalledTimes(calls);
+  });
+
+  it('tell nothing while a syllable is composing', () => {
+    const side = marked(noteDoc(1, '앞 여기 뒤'), '여기');
+    select(side, '여기');
+    side.view.dispatch(side.view.state.tr.deleteSelection());
+    side.view.dom.dispatchEvent(new CompositionEvent('compositionstart'));
+    side.clock.advance(QUIET_MS * 5);
+    expect(side.stored.get('a')!.found).toBe(true);
+    side.view.dom.dispatchEvent(new CompositionEvent('compositionend'));
+    side.clock.advance(QUIET_MS * 2);
+    expect(side.stored.get('a')!.found).toBe(false);
   });
 
   it('are not found for bytes that are no positions', () => {
@@ -302,6 +348,8 @@ it('finds the same words when the note is opened again', () => {
       edit(a);
       if (random(4) === 0) edit(b);
       if (random(5) === 0) exchange(a, b);
+      // Not after each edit: undo and arrivals also come before typing rests.
+      if (random(3) === 0) continue;
       const live = drawn(a);
       a.rest();
       expect(reopened(a.doc, a.stored.values()), `seed ${seed}: ${log.join(' ')}`).toBe(live);

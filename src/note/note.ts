@@ -117,7 +117,7 @@ export interface NoteOptions {
    * Marks whose words went or came back, or that got new positions because an edit made here wrote
    * their words anew (a line split or joined, an undo). Store `from` and `to`: the earlier positions
    * do not find the words on another device or when the note is opened again. Called once typing rests,
-   * and before the note closes.
+   * not while composing, and before the note closes. Words that arrive after their mark count as back.
    */
   onMarksChange?: (changed: NoteMarkChange[]) => void;
   /** Called after every change of the editor's state. */
@@ -381,6 +381,7 @@ export function openNote(
   let shownBody = body;
   let markTimer: unknown;
   const marks = noteMarks({
+    doc,
     view: () => view,
     body: () => shownBody,
     applying: () => applying,
@@ -388,7 +389,11 @@ export function openNote(
     onChange: options.onMarksChange,
     later(run) {
       clock.clear(markTimer);
-      markTimer = clock.set(run, QUIET_MS);
+      const rested = () => {
+        if (composing()) markTimer = clock.set(rested, QUIET_MS);
+        else run();
+      };
+      markTimer = clock.set(rested, QUIET_MS);
     },
   });
 
@@ -537,6 +542,7 @@ export function openNote(
     readOnly = problems;
     order.applied();
     destroyUploads(storage);
+    marks.check();
     const selected = view.state.selection instanceof TextSelection ? marks.selected() : null;
     shownBody = fragmentIn(copy, body);
     const shown = viewOnlyDoc(shownBody);
@@ -945,7 +951,7 @@ export function openNote(
     destroy() {
       clock.clear(timer);
       clock.clear(markTimer);
-      marks.report();
+      marks.destroy();
       unsubscribe?.();
       // The document is the host's: it keeps its own client id.
       order.applied();
