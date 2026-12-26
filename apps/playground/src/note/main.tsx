@@ -3,7 +3,13 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as Y from 'yjs';
 import { NoteEditor } from '@rchemist/editor/note';
-import type { NoteHandle } from '@rchemist/editor/note';
+import {
+  noteSelectionItems,
+  resolveNoteLabels,
+  type NoteHandle,
+  type NoteMark,
+  type NoteSelectionItem,
+} from '@rchemist/editor/note';
 import '../../../../src/styles/tokens.css';
 import '../../../../src/styles/upload.css';
 import '../../../../src/styles/memo.css';
@@ -17,6 +23,8 @@ declare global {
       /** The other device appends to a line, or writes before its text. */
       remote(line: number, text: string, atStart?: boolean): void;
       xml(): string;
+      /** `?comments`: the ids of the last press on a mark. */
+      pressed?: string[];
     };
   }
 }
@@ -49,6 +57,33 @@ const query = new URLSearchParams(location.search);
 /** `?links`: links on, made of what is typed. */
 const links = query.has('links') ? { links: true, autoLink: true } : {};
 
+/** `?comments`: marks made from the selection menu, `&readonly` in a note that cannot be written. */
+function WithComments() {
+  const [marks, setMarks] = useState<NoteMark[]>([]);
+  const comment: NoteSelectionItem = {
+    id: 'comment',
+    label: '댓글',
+    readOnly: true,
+    run(note) {
+      const range = note.selectionRange();
+      if (range) setMarks((all) => [...all, { id: `c${all.length + 1}`, ...range }]);
+    },
+  };
+  return (
+    <NoteEditor
+      body={body}
+      onNote={hook}
+      readOnly={query.has('readonly')}
+      marks={marks}
+      onMarksChange={(changed) =>
+        setMarks((all) => all.map((mark) => changed.find(({ id }) => id === mark.id) ?? mark))
+      }
+      onMarkPress={(ids) => void (window.__rcmNote!.pressed = ids)}
+      selectionMenuItems={[...noteSelectionItems(resolveNoteLabels()), comment]}
+    />
+  );
+}
+
 /** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
 function WithHeader() {
   const [header, setHeader] = useState<HTMLElement | null>(null);
@@ -69,8 +104,25 @@ function WithHeader() {
   );
 }
 
+if (query.has('readonly')) {
+  body.insert(
+    0,
+    Array.from({ length: 60 }, (_, i) => {
+      const line = new Y.XmlElement('line');
+      line.insert(0, [new Y.XmlText(`여기 ${i}`)]);
+      return line;
+    }),
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {query.has('header') ? <WithHeader /> : <NoteEditor body={body} onNote={hook} {...links} />}
+    {query.has('comments') ? (
+      <WithComments />
+    ) : query.has('header') ? (
+      <WithHeader />
+    ) : (
+      <NoteEditor body={body} onNote={hook} {...links} />
+    )}
   </StrictMode>,
 );

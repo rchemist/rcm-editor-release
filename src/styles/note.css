@@ -188,6 +188,14 @@
 .rcm-note .found--current {
   background: var(--rcm-note-found-current, #ffb84d);
 }
+.rcm-note .rcm-note-mark {
+  background: var(--rcm-note-mark-bg, transparent);
+  /* No text-decoration: Chromium paints it black under a selection or a spelling mark. */
+  border-bottom: 2px solid var(--rcm-note-mark-line, #e0b03c);
+}
+.rcm-note .rcm-note-mark-current {
+  background: var(--rcm-note-mark-current-bg, rgb(224 176 60 / 28%));
+}
 .rcm-note .ProseMirror-gapcursor {
   display: none;
   pointer-events: none;

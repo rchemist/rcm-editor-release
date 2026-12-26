@@ -76,6 +76,7 @@ interface Remote {
 | `addPhotos(files)`, `pendingUploads()`, `whenUploadsSettled()` | 사진 |
 | `refreshImages(src?)` | 기기에 없던 사진이 도착했을 때. 아직 보이지 않는 사진만 다시 불러오고, `src`를 주면 그 사진만 불러옵니다. 문서, 커서, 조합은 건드리지 않습니다 |
 | `imageSources()` | 노트의 사진 `src` 목록 |
+| `selectionRange()`, `setMarks(marks)`, `showMark(id)` | 글의 자리와 표시. 아래 "댓글 자리" |
 | `focusEnd()`, `destroy()` | |
 
 ## 옵션
@@ -90,10 +91,11 @@ interface Remote {
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
 | `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |
 | `autoLink` | `links`와 함께 켭니다(기본 끔, 노트를 열 때 읽습니다). 주소 뒤에 띄어쓰기나 줄바꿈을 치거나 주소를 붙여 넣으면 링크가 됩니다. 아래 "자동 링크" |
+| `onMarkPress(ids, rect)`, `onMarksChange(changed)` | 아래 "댓글 자리" |
 | `onState`, `onReadOnly`, `onApplied`, `onUploadError`, `onPendingUploadsChange` | 알림 |
 | `clock`, `android`, `props` | 테스트·환경 |
 
-`<NoteEditor>`에는 더해 `labels`, `toolbar`(`'auto'` 기본: 마우스에서) · `toolbarItems` · `toolbarSticky` · `toolbarContainer`, `keyboardBar`(`'auto'` 기본: 터치에서) · `keyboardBarItems`, `selectionMenu`, `find`, `editorProps`, `onNote`, `className`, `minHeight`가 있습니다.
+`<NoteEditor>`에는 더해 `labels`, `toolbar`(`'auto'` 기본: 마우스에서) · `toolbarItems` · `toolbarSticky` · `toolbarContainer`, `keyboardBar`(`'auto'` 기본: 터치에서) · `keyboardBarItems`, `selectionMenu`, `selectionMenuItems`, `marks`, `find`, `editorProps`, `onNote`, `className`, `minHeight`가 있습니다.
 
 ## 막대와 단추
 
@@ -144,6 +146,40 @@ const [header, setHeader] = useState<HTMLElement | null>(null);
 - 바로 뒤의 실행 취소 한 번은 링크만 풉니다. 그렇게 풀었거나 링크 제거로 푼 주소는 노트가 열려 있는 동안 다시 링크로 바꾸지 않습니다.
 - 조합 중에는 기다렸다가 끝난 뒤 바꿉니다.
 - 다른 기기에서 온 글, 열 때 이미 있던 글, 노트에서 복사해 붙인 글은 건드리지 않습니다.
+
+## 댓글 자리
+
+댓글처럼 노트 밖에 저장하는 것이 어느 글에 달렸는지 표시합니다. 문서에 쓰지 않고, 실행 취소 단계도 만들지 않습니다. 읽기 전용 노트에서도 됩니다.
+
+```tsx
+const comment: NoteSelectionItem = {
+  id: 'comment',
+  label: '댓글',
+  icon: <CommentIcon />,
+  readOnly: true, // 읽기 전용 노트의 메뉴에도
+  run(note) {
+    const range = note.selectionRange(); // { from, to, text } 또는 null
+    if (range) startComment(range);
+  },
+};
+
+<NoteEditor
+  body={body}
+  selectionMenuItems={[...noteSelectionItems(l), comment]} // 기본 항목을 대신합니다
+  marks={comments} // { id, from, to }[]
+  onMarksChange={(changed) => changed.forEach(store)}
+  onMarkPress={(ids, rect) => openComment(ids[0], rect)}
+/>;
+```
+
+- `from`과 `to`는 `Y.encodeRelativePosition`으로 적은 `Uint8Array`입니다. 첫 글자와 마지막 글자에 붙어 있어서, 앞뒤에 바로 이어 친 글은 들어가지 않습니다. 글이 선택되지 않았으면(사진, 표의 칸들, 빈 선택) `null`입니다.
+- `setMarks(marks)`는 앞의 표시를 모두 대신하고 `{ id, found }[]`를 돌려줍니다. 두 위치 사이에 글이 남아 있지 않으면 `found`가 `false`이고 그리지 않습니다.
+- **`onMarksChange`가 준 `from`과 `to`를 저장하세요.** 줄을 나누거나 합치거나 실행 취소하면 글자가 문서에 새로 적혀, 앞의 위치로는 다른 기기에서나 노트를 다시 열었을 때 찾지 못합니다. 고친 기기에서만 새 위치를 알립니다. 글이 사라지거나 돌아온 것은 모든 기기에서 `found`로 알립니다. 입력이 0.5초 쉰 뒤와 노트를 닫을 때 부릅니다. 저장하기 전의 위치를 다시 넘겨도 표시는 그대로입니다.
+- 글을 잘라 다른 곳에 붙이거나 끌어다 옮기면 표시는 따라가지 않습니다.
+- `onMarkPress(ids, rect)`는 표시된 글을 누를 때 부릅니다. 겹쳤으면 안쪽부터입니다. 커서는 평소처럼 누른 곳으로 갑니다.
+- `showMark(id)`는 그 표시를 화면에 보이게 하고 `rcm-note-mark-current` 클래스를 붙입니다. 커서와 초점은 그대로입니다. `null`이면 끝냅니다. 보여 줄 것이 없으면 `false`를 돌려줍니다.
+- 모양은 `.rcm-note-mark`(`data-mark`에 id)와 `--rcm-note-mark-line`, `--rcm-note-mark-bg`, `--rcm-note-mark-current-bg`로 바꿉니다.
+- 선택 메뉴의 항목은 `render`를 쓰지 않습니다.
 
 ## 표
 

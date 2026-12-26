@@ -150,11 +150,20 @@ export interface SelectionShellProps {
   target: LinkTarget;
   /** States the buttons show; when given, the menu re-renders only when it changes. */
   watch?: (() => string) | undefined;
+  /** For a view that cannot be edited, which may show a selection without having the focus. */
+  readOnly?: boolean;
   children: (link: ReturnType<typeof useLinkEditing>) => ReactNode;
 }
 
 /** The floating menu of a non-empty text selection: when it shows, where, and its link row. */
-export function SelectionShell({ editor, labels, target, watch, children }: SelectionShellProps) {
+export function SelectionShell({
+  editor,
+  labels,
+  target,
+  watch,
+  readOnly = false,
+  children,
+}: SelectionShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const { dom, focused, focusProps } = useEditorFocus(
     editor,
@@ -169,12 +178,15 @@ export function SelectionShell({ editor, labels, target, watch, children }: Sele
   const link = useLinkEditing(editor, target, labels, 'rcm-selection');
 
   const { selection } = editor.view.state;
+  const selectedIn = () => {
+    const shown = dom?.ownerDocument.getSelection();
+    return !!shown && !shown.isCollapsed && !!dom?.contains(shown.anchorNode);
+  };
   const visible =
     !!dom &&
-    focused &&
+    (readOnly ? selectedIn() : focused && editor.isEditable) &&
     !dismissed &&
     !pointerDown &&
-    editor.isEditable &&
     selection instanceof TextSelection &&
     !selection.empty &&
     !editor.view.composing;
@@ -216,6 +228,7 @@ export function SelectionShell({ editor, labels, target, watch, children }: Sele
     window.addEventListener('resize', rerender);
     vv?.addEventListener('resize', rerender);
     vv?.addEventListener('scroll', rerender);
+    if (readOnly) doc.addEventListener('selectionchange', rerender);
     return () => {
       doc.removeEventListener('pointerdown', onPointer, true);
       doc.removeEventListener('pointerup', onUp, true);
@@ -228,8 +241,9 @@ export function SelectionShell({ editor, labels, target, watch, children }: Sele
       window.removeEventListener('resize', rerender);
       vv?.removeEventListener('resize', rerender);
       vv?.removeEventListener('scroll', rerender);
+      doc.removeEventListener('selectionchange', rerender);
     };
-  }, [dom]);
+  }, [dom, readOnly]);
 
   useLayoutEffect(() => {
     if (visible && rootRef.current) {

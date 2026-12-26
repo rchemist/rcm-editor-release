@@ -1,8 +1,15 @@
 // `@rchemist/editor/note`: the flat, mergeable note editor over a Yjs fragment (docs/note.md).
 export { NoteEditor } from './NoteEditor';
-export type { NoteEditorProps } from './NoteEditor';
+export type { NoteEditorProps, NoteSelectionItem } from './NoteEditor';
 export { openNote, MAX_HOLD_MS, PASTE_SETTLE_MS, QUIET_MS, REST_MS } from './note';
 export type { Clock, NoteHandle, NoteMatch, NoteOptions, Remote } from './note';
+export type {
+  NoteMark,
+  NoteMarkChange,
+  NoteMarkState,
+  NoteRange,
+  NoteSelectionRange,
+} from './marks';
 export {
   commands,
   clearFormat,

@@ -16,7 +16,14 @@ import { MemoToolbar } from '../memo/Toolbar';
 import { noteKeyboardItems, noteSelectionItems, noteToolbarItems } from './items';
 import { resolveNoteLabels, type NoteLabels } from './labels';
 import { openNote, type NoteHandle, type NoteOptions } from './note';
+import type { NoteMark } from './marks';
 import type * as Y from 'yjs';
+
+/** An item of the selection menu. `render` is not used there. */
+export interface NoteSelectionItem extends MemoBarItem<NoteHandle> {
+  /** Also shown when the note is read-only, for what does not write into it. */
+  readOnly?: boolean;
+}
 
 export interface NoteEditorProps extends Omit<
   NoteOptions,
@@ -39,6 +46,10 @@ export interface NoteEditorProps extends Omit<
   keyboardBarItems?: readonly MemoBarItem<NoteHandle>[];
   /** Menu of a text selection (default `true`). */
   selectionMenu?: boolean;
+  /** Its items (default `noteSelectionItems(labels)`). */
+  selectionMenuItems?: readonly NoteSelectionItem[];
+  /** Passages to mark, as `NoteHandle.setMarks` takes them. */
+  marks?: readonly NoteMark[];
   /** Words of a search to mark and scroll to. */
   find?: string;
   /** Passed to ProseMirror. Read when the note is opened. */
@@ -53,6 +64,42 @@ export interface NoteEditorProps extends Omit<
 /** The room a cursor keeps from the edges, so the keyboard or a bar does not cover it. */
 const ROOM = { top: 24, bottom: 48, left: 0, right: 0 };
 
+function SelectionMenu({
+  note,
+  labels,
+  items,
+  readOnly = false,
+}: {
+  note: NoteHandle;
+  labels: NoteLabels;
+  items: readonly NoteSelectionItem[];
+  readOnly?: boolean;
+}) {
+  return (
+    <SelectionShell
+      editor={note}
+      labels={labels}
+      target={note.link ?? NO_LINK}
+      readOnly={readOnly}
+      watch={() => `${note.view.state.selection.from},${barStates(items, note)}`}
+    >
+      {(rows) =>
+        items
+          .filter((entry) => !entry.isHidden?.(note))
+          .map((entry) =>
+            selectionButton(
+              entry.id,
+              entry.label,
+              entry.icon ?? entry.label,
+              entry.id === 'link' ? rows.toggle : () => entry.run(note),
+              { pressed: entry.isActive?.(note), disabled: entry.isDisabled?.(note) },
+            ),
+          )
+      }
+    </SelectionShell>
+  );
+}
+
 function NoteBars({
   note,
   labels,
@@ -65,7 +112,6 @@ function NoteBars({
   const { toolbar = 'auto', keyboardBar = 'auto', selectionMenu = true } = props;
   const container = props.toolbarContainer;
   const link = note.link ?? NO_LINK;
-  const menu = noteSelectionItems(labels);
 
   // Attach a photo (the Mac notes shortcut).
   useEffect(() => {
@@ -99,26 +145,11 @@ function NoteBars({
           bar &&
           createPortal(<div className="rcm-memo rcm-note rcm-note-toolbar">{bar}</div>, container)}
       {selectionMenu && (
-        <SelectionShell
-          editor={note}
+        <SelectionMenu
+          note={note}
           labels={labels}
-          target={link}
-          watch={() => `${note.view.state.selection.from},${barStates(menu, note)}`}
-        >
-          {(rows) =>
-            menu
-              .filter((entry) => !entry.isHidden?.(note))
-              .map((entry) =>
-                selectionButton(
-                  entry.id,
-                  entry.label,
-                  entry.icon,
-                  entry.id === 'link' ? rows.toggle : () => entry.run(note),
-                  { pressed: entry.isActive?.(note) },
-                ),
-              )
-          }
-        </SelectionShell>
+          items={props.selectionMenuItems ?? noteSelectionItems(labels)}
+        />
       )}
       {keyboardBar !== false && (
         <KeyboardBar
@@ -174,6 +205,8 @@ export const NoteEditor = forwardRef(function NoteEditor(
       onUploadError: (error, file) => latest.current.onUploadError?.(error, file),
       onPendingUploadsChange: (count) => latest.current.onPendingUploadsChange?.(count),
       onImage: (src) => latest.current.onImage?.(src),
+      onMarkPress: (ids, rect) => latest.current.onMarkPress?.(ids, rect),
+      onMarksChange: (changed) => latest.current.onMarksChange?.(changed),
       onState: () => latest.current.onState?.(),
       onApplied: (before, after) => latest.current.onApplied?.(before, after),
       onReadOnly: (problems) => {
@@ -225,8 +258,14 @@ export const NoteEditor = forwardRef(function NoteEditor(
     if (note && find !== undefined) note.find(find.split(/\s+/));
   }, [note, find]);
 
+  const { marks } = props;
+  useEffect(() => {
+    if (note && marks) note.setMarks(marks);
+  }, [note, marks]);
+
   useImperativeHandle<NoteHandle | null, NoteHandle | null>(ref, () => note, [note]);
 
+  const readOnlyItems = (props.selectionMenuItems ?? []).filter((entry) => entry.readOnly);
   const height = typeof props.minHeight === 'number' ? `${props.minHeight}px` : props.minHeight;
   const classes = ['rcm-editor', 'rcm-memo', 'rcm-note'];
   if (readOnly || locked) classes.push('rcm-editor--readonly');
@@ -239,6 +278,12 @@ export const NoteEditor = forwardRef(function NoteEditor(
       style={height ? ({ '--rcm-editor-min-height': height } as CSSProperties) : undefined}
     >
       {note && !readOnly && !locked && <NoteBars note={note} labels={labels} props={props} />}
+      {note &&
+        (readOnly || locked) &&
+        props.selectionMenu !== false &&
+        readOnlyItems.length > 0 && (
+          <SelectionMenu note={note} labels={labels} items={readOnlyItems} readOnly />
+        )}
       <div ref={mount} />
     </div>
   );

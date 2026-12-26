@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- 노트 모드: 댓글처럼 노트 밖에 두는 것의 자리를 글에 표시합니다. 문서에는 아무것도 쓰지 않습니다.
+  - `selectionRange()`는 선택한 글을 Yjs 상대 위치로 돌려줍니다.
+  - `setMarks(marks)`와 `marks`는 받은 자리에 표시를 그리고, `showMark(id)`는 그곳을 보여 줍니다.
+  - `onMarkPress`는 표시를 누르면, `onMarksChange`는 글이 사라지거나 돌아왔을 때와 저장할 위치가 새로 생겼을 때 부릅니다.
+- 노트 모드: 선택 메뉴의 항목을 `selectionMenuItems`로 정합니다. `readOnly: true`인 항목은 읽기 전용 노트에서도 나옵니다.
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

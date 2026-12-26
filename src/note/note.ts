@@ -29,6 +29,13 @@ import { autoLink } from './autoLink';
 import { shapePasted } from './pasteHtml';
 import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
 import { lineLooks, waiting } from './view';
+import {
+  noteMarks,
+  type NoteMark,
+  type NoteMarkChange,
+  type NoteMarkState,
+  type NoteSelectionRange,
+} from './marks';
 import { nodes, schema } from './schema';
 
 export interface Clock {
@@ -104,6 +111,15 @@ export interface NoteOptions {
    * text. Nothing another device wrote is linked, nor what was there when the note was opened.
    */
   autoLink?: boolean;
+  /** Marked words (`setMarks`) were tapped or clicked: the ids, innermost first, and where. */
+  onMarkPress?: (ids: string[], rect: DOMRect) => void;
+  /**
+   * Marks whose words went or came back, or that got new positions because an edit made here wrote
+   * their words anew (a line split or joined, an undo). Store `from` and `to`: the earlier positions
+   * do not find the words on another device or when the note is opened again. Called once typing rests,
+   * and before the note closes.
+   */
+  onMarksChange?: (changed: NoteMarkChange[]) => void;
   /** Called after every change of the editor's state. */
   onState?: () => void;
   clock?: Clock;
@@ -289,6 +305,21 @@ export interface NoteHandle extends BarEditor {
    */
   findNext(dir?: 1 | -1): NoteMatch;
   /**
+   * The selected words as positions that outlive edits, or null when no text is selected. A syllable
+   * being composed is included.
+   */
+  selectionRange(): NoteSelectionRange | null;
+  /**
+   * Mark these passages, in place of those marked before. They follow every edit; nothing is written
+   * into the note. A mark that keeps its id and positions stays where it is.
+   */
+  setMarks(marks: readonly NoteMark[]): NoteMarkState[];
+  /**
+   * Bring a mark into view and give it the class `rcm-note-mark-current`; `null` ends that. The cursor
+   * and the focus stay where they are. False when there is nothing to show.
+   */
+  showMark(id: string | null): boolean;
+  /**
    * Something arrived on this device: ask again for the pictures that are not shown yet, or only for
    * the one named `src`. Pictures that are shown stay as they are.
    */
@@ -345,6 +376,21 @@ export function openNote(
       }),
     CLEANER_DELAY_MS,
   );
+
+  /** What is on screen: the note, or a copy of it once it is locked. */
+  let shownBody = body;
+  let markTimer: unknown;
+  const marks = noteMarks({
+    view: () => view,
+    body: () => shownBody,
+    applying: () => applying,
+    onPress: options.onMarkPress,
+    onChange: options.onMarksChange,
+    later(run) {
+      clock.clear(markTimer);
+      markTimer = clock.set(run, QUIET_MS);
+    },
+  });
 
   const listeners = new Map<BarEditorEvent, Set<() => void>>();
   const emit = (event: BarEditorEvent) => listeners.get(event)?.forEach((run) => run());
@@ -491,13 +537,19 @@ export function openNote(
     readOnly = problems;
     order.applied();
     destroyUploads(storage);
+    const selected = view.state.selection instanceof TextSelection ? marks.selected() : null;
+    shownBody = fragmentIn(copy, body);
+    const shown = viewOnlyDoc(shownBody);
+    const range = selected && marks.locate(selected, shown);
     const state = EditorState.create({
       schema,
-      doc: viewOnlyDoc(fragmentIn(copy, body)),
-      plugins: [finder(findKey.getState(view.state)), lineLooks(), events()],
+      doc: shown,
+      ...(range ? { selection: TextSelection.create(shown, range.from, range.to) } : {}),
+      plugins: [finder(findKey.getState(view.state)), marks.plugin, lineLooks(), events()],
     });
     view.setProps({ editable: () => false });
     view.updateState(state);
+    marks.settle(false);
     options.onState?.();
     options.onReadOnly?.(problems);
   }
@@ -614,6 +666,7 @@ export function openNote(
       ...parts,
       plugins: [transfers, finder()],
       after: [
+        marks.plugin,
         transferSteps(),
         uploads.plugin(),
         pictureWatch(),
@@ -748,10 +801,18 @@ export function openNote(
     return look(here) !== look(there);
   }
 
+  /** Read in what the keyboard last put on screen. */
+  function readKeyboard() {
+    const { domObserver } = view as unknown as {
+      domObserver?: { forceFlush(): void; flush(): void };
+    };
+    domObserver?.forceFlush();
+    return domObserver;
+  }
+
   /** Input has rested with a composition still open. */
   function applyUnderComposition() {
-    // Read in what the keyboard last put on screen.
-    (view as unknown as { domObserver?: { forceFlush(): void } }).domObserver?.forceFlush();
+    readKeyboard();
     const copy = remote.peek();
     if (!copy) return void (held = 0);
     // Elsewhere in the note: the composing line's DOM stays as it is and the composition lives on.
@@ -861,6 +922,13 @@ export function openNote(
       const next = dir === 1 ? before + here : before - 1;
       return goTo(words, (next + all.length) % (all.length || 1));
     },
+    selectionRange() {
+      // The browser tells of a new selection a little later: read that in too.
+      readKeyboard()?.flush();
+      return marks.selected();
+    },
+    setMarks: marks.set,
+    showMark: marks.show,
     refreshImages(src) {
       for (const picture of [...(waiting.get(view) ?? [])])
         if (src === undefined || picture.src() === src) picture.load();
@@ -876,6 +944,8 @@ export function openNote(
     link: links ? noteLink(() => view, rememberLink) : null,
     destroy() {
       clock.clear(timer);
+      clock.clear(markTimer);
+      marks.report();
       unsubscribe?.();
       // The document is the host's: it keeps its own client id.
       order.applied();

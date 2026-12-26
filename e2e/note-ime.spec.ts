@@ -315,3 +315,90 @@ test('scrolls a wide table by itself, with the cell being typed in view', async 
   expect(await scrolled()).toBe(at);
   await context.close();
 });
+
+const marked = (page: Page) =>
+  page
+    .locator('.rcm-note .rcm-note-mark')
+    .evaluateAll((all) => all.map((el) => `${(el as HTMLElement).dataset.mark}:${el.textContent}`));
+const selectedText = () => {
+  const { state } = window.__rcmNote!.note.view;
+  return state.doc.textBetween(state.selection.from, state.selection.to);
+};
+
+test('composes at both edges of a mark and inside it', async ({ page }) => {
+  await page.goto('/note.html?comments');
+  await page.waitForFunction(() => !!window.__rcmNote);
+  await page.locator('.rcm-note .ProseMirror').click();
+  const session = await page.context().newCDPSession(page);
+  await page.keyboard.type('앞여기뒤');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect.poll(() => page.evaluate(selectedText)).toBe('여기');
+  await page.getByTestId('rcm-selection-comment').click();
+  await expect.poll(() => marked(page)).toEqual(['c1:여기']);
+
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => page.evaluate(selectedText)).toBe('');
+  await hangul(page, session, HANGEUL);
+  expect(await marked(page)).toEqual(['c1:여기']);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await hangul(page, session, GANADARA);
+  expect((await marked(page)).join('').replaceAll('c1:', '')).toBe('여가나다라기');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  // Shown while a syllable is open.
+  await compose(session, 'ㅎ');
+  await compose(session, '하');
+  await page.evaluate(() => window.__rcmNote!.note.showMark('c1'));
+  await compose(session, '한');
+  await commit(session, '한');
+  expect(await lines(page)).toEqual(['앞한여가나다라기한글뒤']);
+  await expect(page.locator('.rcm-note-mark-current').first()).toBeVisible();
+  expect((await marked(page)).join('').replaceAll('c1:', '')).toBe('여가나다라기');
+});
+
+test('takes the syllable being composed into the selected range', async ({ page }) => {
+  const session = await open(page);
+  await page.keyboard.type('글');
+  await compose(session, '한');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  // At once, before the browser has told the editor of the selection.
+  const text = await page.evaluate(() => window.__rcmNote!.note.selectionRange()?.text);
+  expect(text).toBe('글한');
+});
+
+for (const device of ['mouse', 'touch'] as const) {
+  test(`marks words of a read-only note (${device})`, async ({ browser }) => {
+    const context = await browser.newContext(device === 'touch' ? devices['Pixel 7'] : {});
+    const page = await context.newPage();
+    await page.goto('/note.html?comments&readonly');
+    const words = page.locator('.rcm-note [data-content]').nth(2);
+    if (device === 'mouse') await words.dblclick({ position: { x: 8, y: 10 } });
+    else {
+      // As a long press leaves it: words selected, the note without the focus.
+      await words.evaluate((el) =>
+        document.getSelection()!.setBaseAndExtent(el.firstChild!, 0, el.firstChild!, 2),
+      );
+    }
+    const comment = page.getByTestId('rcm-selection-comment');
+    await expect(comment).toBeVisible();
+    await expect(page.getByTestId('rcm-selection-bold')).toHaveCount(0);
+    if (device === 'mouse') await comment.click();
+    else await comment.tap();
+    await expect.poll(async () => (await marked(page)).map((m) => m.trim())).toEqual(['c1:여기']);
+
+    await page.evaluate(() => document.getSelection()!.removeAllRanges());
+    await expect(comment).toHaveCount(0);
+    const mark = page.locator('.rcm-note-mark');
+    if (device === 'mouse') await mark.click();
+    else await mark.tap();
+    expect(await page.evaluate(() => window.__rcmNote!.pressed)).toEqual(['c1']);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(mark).not.toBeInViewport();
+    await page.evaluate(() => window.__rcmNote!.note.showMark('c1'));
+    await expect(mark).toBeInViewport();
+    await context.close();
+  });
+}

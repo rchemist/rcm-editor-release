@@ -141,3 +141,21 @@ export function viewOnlyDoc(body: Y.XmlFragment): PMNode {
     });
   return schema.topNodeType.create(null, Fragment.from(blocks(body)));
 }
+
+/** The texts of each text block of a note, in the order `viewOnlyDoc` and the editor show them. */
+export function textsOf(parent: Y.XmlFragment): Y.XmlText[][] {
+  const elements = (of: Y.XmlFragment) =>
+    of.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+  const texts = (of: Y.XmlFragment): Y.XmlText[] =>
+    of.toArray().flatMap((child) => {
+      if (child instanceof Y.XmlText) return [child];
+      return child instanceof Y.XmlElement ? texts(child) : [];
+    });
+  return elements(parent).flatMap((child) => {
+    if (child.nodeName === 'table')
+      return elements(child).flatMap((row) => elements(row).map((cell) => texts(cell)));
+    if (child.nodeName === 'image' && typeof child.getAttribute('src') === 'string') return [];
+    if (child.nodeName !== 'line' && elements(child).length) return textsOf(child);
+    return [texts(child)];
+  });
+}
