@@ -42,6 +42,8 @@ const ref = useRef<NoteHandle>(null);
 | `table` / `table_row` / `table_cell`·`table_header` | 칸은 `colspan`·`rowspan`·`colwidth` |
 | `image` | `src`(호스트의 ID), `alt` |
 
+칸의 글은 `Y.XmlText` 하나입니다. 칸 안의 사진은 요소가 아니라 그 글 안의 embed `{ image: { src, alt } }`이고(두 값 모두 문자열, 다른 키 없음) 길이 1을 차지합니다. 줄에는 오지 않습니다. 문서에서 사진을 찾는 코드는 `image` 요소와 함께 칸 글의 `toDelta()`에서 문자열이 아닌 조각도 봐야 합니다. `Y.XmlText.toString()`에는 사진이 나오지 않습니다. 편집기의 문서(`view.state.doc`)에서는 `cell_image` 노드입니다. 0.11.0보다 이전 버전은 이런 노트를 읽기 전용으로 엽니다.
+
 꾸밈은 `strong`, `em`입니다. 목록을 감싸는 요소와 제목 요소가 없습니다. 첫 줄이 제목으로 보입니다. 줄의 모양을 바꿔도 요소는 그대로라서, 그 사이 다른 기기가 친 글이 남습니다. 노트 앱이 지금 쓰는 편집 모듈의 문서와 요소·속성·값 타입이 같아 변환 없이 서로 엽니다.
 
 ## 병합
@@ -75,7 +77,7 @@ interface Remote {
 | `findNext(dir)` | 다음(`1`, 기본)이나 이전(`-1`) 곳을 보여 주고 `{ at, count }`를 돌려줍니다. 끝에서 처음으로 돕니다. 커서와 초점은 그대로입니다. 지금 곳의 색은 `--rcm-note-found-current` |
 | `addPhotos(files)`, `pendingUploads()`, `whenUploadsSettled()` | 사진 |
 | `refreshImages(src?)` | 기기에 없던 사진이 도착했을 때. 아직 보이지 않는 사진만 다시 불러오고, `src`를 주면 그 사진만 불러옵니다. 문서, 커서, 조합은 건드리지 않습니다 |
-| `imageSources()` | 노트의 사진 `src` 목록 |
+| `imageSources()` | 노트의 사진 `src` 목록(표 칸 안 포함) |
 | `selectionRange()`, `setMarks(marks)`, `showMark(id)` | 글의 자리와 표시. 아래 "댓글 자리" |
 | `focusEnd()`, `destroy()` | |
 
@@ -86,7 +88,7 @@ interface Remote {
 | `readOnly` | 보여주기만 하고 절대 쓰지 않습니다(최근 삭제 노트) |
 | `isReadOnly()` | 원격 적용 뒤마다 묻습니다 |
 | `resolveAsset(src)` | 사진 주소. 주면 **모든** `src`가 여기를 거치고, 없으면 `null`·`undefined`를 돌려주고 나중에 `refreshImages()` |
-| `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게). `file.type`은 늘 `image/`로 시작합니다. 기기가 종류를 알려 주지 않은 파일(빈 값, `application/octet-stream`. 예: Windows의 HEIC)은 이름의 확장자로 사진인지 보고, 그 종류를 붙여 넘깁니다 |
+| `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 커서가 표 칸에 있으면 사진이 그 자리에, 줄에 있으면 그 줄 아래에 들어갑니다. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게). `file.type`은 늘 `image/`로 시작합니다. 기기가 종류를 알려 주지 않은 파일(빈 값, `application/octet-stream`. 예: Windows의 HEIC)은 이름의 확장자로 사진인지 보고, 그 종류를 붙여 넘깁니다 |
 | `onFilesRejected(files)` | 고르기·붙여넣기·끌어다 놓기로 들어온 파일 중 사진이 아니어서 받지 않은 것. 함께 온 사진은 올라갑니다. 글과 함께 붙여 넣어 글만 들어갈 때와 `uploadImage`가 없을 때는 부르지 않습니다. 주면 사진이 아닌 파일을 노트에 끌어다 놓아도 브라우저가 그 파일을 열지 않습니다 |
 | `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |

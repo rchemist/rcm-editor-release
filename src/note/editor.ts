@@ -20,6 +20,7 @@ import {
   yUndoPluginKey,
 } from 'y-prosemirror';
 import * as Y from 'yjs';
+import { writeAround } from './cellPictures';
 import { clipboardSerializer, parseText } from './clipboard';
 import { editingKeymap, typingShortcut } from './commands';
 import { nodes, schema } from './schema';
@@ -152,7 +153,12 @@ const neverEmpty = () =>
 
 function editorProps(images: ImageSource): Partial<DirectEditorProps> {
   return {
-    nodeViews: { line: lineView, image: imageView(images), table: tableView },
+    nodeViews: {
+      line: lineView,
+      image: imageView(images),
+      cell_image: imageView(images),
+      table: tableView,
+    },
     handleTextInput(view, from, to, text) {
       const tr = typingShortcut(view.state, from, to, text);
       if (tr) view.dispatch(tr);
@@ -174,6 +180,18 @@ function sync(body: Y.XmlFragment, mapping: Parameters<typeof ySyncPlugin>[1]) {
   const start = plugin.spec.view!;
   plugin.spec.view = (view: EditorView) => {
     const inner = start(view);
+    const { binding } = ySyncPluginKey.getState(view.state) as {
+      binding: { mapping: Map<unknown, unknown>; _prosemirrorChanged(doc: PMNode): void };
+    };
+    let written = view.state.doc;
+    const write = binding._prosemirrorChanged.bind(binding);
+    binding._prosemirrorChanged = (doc) => {
+      body.doc!.transact(
+        () => writeAround(body, binding.mapping, written, doc, () => write(doc)),
+        ySyncPluginKey,
+      );
+      written = doc;
+    };
     return {
       ...inner,
       update(next: EditorView, previous: EditorState) {

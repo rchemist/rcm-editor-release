@@ -172,6 +172,16 @@
   font-size: 0.875rem;
   text-align: center;
 }
+/* In a table cell: in the text, as wide as the cell at most. */
+.rcm-note .photo--cell {
+  display: inline-block;
+  max-width: 100%;
+  margin: 2px 0;
+  vertical-align: bottom;
+}
+.rcm-note .photo--cell figcaption {
+  padding: 0.75rem 0.5rem;
+}
 .rcm-note .photo [hidden] {
   display: none;
 }

@@ -2,7 +2,14 @@
 // user types, and are checked before y-prosemirror sees them. They come either through receive(), or
 // from a `remote` that already holds them, announced through its subscribe().
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { EditorState, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
+import {
+  EditorState,
+  Plugin,
+  PluginKey,
+  Selection,
+  TextSelection,
+  type Transaction,
+} from '@tiptap/pm/state';
 import {
   Decoration,
   DecorationSet,
@@ -27,6 +34,7 @@ import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner }
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { autoLink } from './autoLink';
 import { shapePasted } from './pasteHtml';
+import { outOfCell } from './clipboard';
 import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
 import { lineLooks, waiting } from './view';
 import {
@@ -37,7 +45,7 @@ import {
   type NoteSelectionRange,
 } from './marks';
 import { sortFiles } from './pictures';
-import { nodes, schema } from './schema';
+import { isCell, nodes, schema } from './schema';
 
 export interface Clock {
   now(): number;
@@ -199,14 +207,28 @@ function fragmentIn(copy: Y.Doc, body: Y.XmlFragment): Y.XmlFragment {
   return Y.createAbsolutePositionFromRelativePosition(at, copy)!.type as Y.XmlFragment;
 }
 
-/** An upload goes after the block the cursor is in, with a line after it to type in. */
-const afterBlock: InsertResult = (tr, pos, node) => {
+/**
+ * An upload goes after the block the cursor is in, with a line after it to type in. In a table cell it
+ * goes where the cursor is.
+ */
+const placePicture: InsertResult = (tr, pos, node) => {
   const $pos = tr.doc.resolve(pos);
+  if (isCell($pos.parent)) {
+    tr.insert(pos, nodes.cell_image.create({ src: node.attrs.src, alt: node.attrs.alt }));
+    return;
+  }
   const at = $pos.depth === 0 ? pos : $pos.after(1);
   tr.insert(at, node);
   const end = at + node.nodeSize;
   if (tr.doc.nodeAt(end)?.type !== nodes.line) tr.insert(end, nodes.line.create());
 };
+
+/** Where a transaction first changed its document. */
+function changedAt(tr: Transaction): number {
+  let at = 0;
+  tr.mapping.maps[0]!.forEach((_from, _to, from) => void (at ||= from));
+  return at;
+}
 
 /** Remote changes handed in one by one as Yjs updates. */
 function queued(doc: Y.Doc) {
@@ -273,7 +295,7 @@ function matches(doc: PMNode, words: readonly string[]): [number, number][] {
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     // Lower case can change a string's length (only outside Korean and English); positions come from here.
-    const text = node.textContent.toLocaleLowerCase();
+    const text = node.textBetween(0, node.content.size, undefined, '\ufffc').toLocaleLowerCase();
     for (const word of words) {
       for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length))
         out.push([pos + 1 + at, pos + 1 + at + word.length]);
@@ -422,8 +444,10 @@ export function openNote(
 
   const sources = () => {
     const out: string[] = [];
-    view.state.doc.forEach((node) => {
-      if (node.type === nodes.image) out.push(node.attrs.src as string);
+    view.state.doc.descendants((node) => {
+      if (node.type === nodes.image || node.type === nodes.cell_image)
+        out.push(node.attrs.src as string);
+      return node.type !== nodes.line;
     });
     return out;
   };
@@ -455,7 +479,8 @@ export function openNote(
   };
   const uploads = createUploadPipeline(storage, {
     options: () => uploadOptions,
-    insert: (tr, pos, node) => afterBlock(tr, pos, node),
+    insert: placePicture,
+    leads: ($pos) => isCell($pos.parent),
     // y-prosemirror rewrites the whole document for a remote change: placeholders are tied.
     remap: {
       isRewrite: (tr) =>
@@ -483,6 +508,13 @@ export function openNote(
         const tr = view.state.tr;
         const { selection } = view.state;
         build(tr);
+        // In a cell the picture stands among what was typed: one undo takes it away alone.
+        if (tr.docChanged && isCell(tr.doc.resolve(changedAt(tr)).parent)) {
+          endUndoStep(view.state);
+          view.dispatch(tr);
+          endUndoStep(view.state);
+          return;
+        }
         // A cursor still where the picture was asked for moves to the line under it. Not when the
         // line was typed in since: that would tear the cursor from the text being written.
         if (
@@ -533,12 +565,13 @@ export function openNote(
     if (cleaner && !out.includes('data-pm-slice') && hasOfficeMarks(out)) {
       out = cleaner.normalizePastedHtml(out, { schema, policy: 'sanitize' }).html;
     }
-    const $at = droppedAt === null ? view.state.selection.$from : view.state.doc.resolve(droppedAt);
-    droppedAt = null;
-    return shapePasted(out, {
-      keepsImage: isImageSrc,
-      intoCell: $at.depth > 0 && $at.node(1).type === nodes.table,
-    });
+    return shapePasted(out, { keepsImage: isImageSrc, intoCell: intoCell() });
+  }
+  /** Whether what is being pasted or dropped goes into a table. */
+  function intoCell(): boolean {
+    const { doc, selection } = view.state;
+    const $at = droppedAt === null ? selection.$from : doc.resolve(droppedAt);
+    return $at.depth > 0 && $at.node(1).type === nodes.table;
   }
 
   const composing = () => composition || view.composing;
@@ -593,6 +626,7 @@ export function openNote(
   /** A paste or drop is on its way into the note. */
   let transferring = false;
   const startTransfer = (editor: EditorView) => {
+    droppedAt = null;
     endUndoStep(editor.state);
     transferring = true;
     return false;
@@ -683,7 +717,12 @@ export function openNote(
       cleanPasted(
         host.transformPastedHTML ? host.transformPastedHTML.call(undefined, html, editor) : html,
       ),
-    ...(links ? {} : { transformPasted: stripLinks }),
+    transformPasted(slice, editor, plain) {
+      const own = links
+        ? (host.transformPasted?.call(undefined, slice, editor, plain) ?? slice)
+        : stripLinks(slice);
+      return intoCell() ? own : outOfCell(own);
+    },
   };
   const parts = { images, props };
   const start = detach(doc);

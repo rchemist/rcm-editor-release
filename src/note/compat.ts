@@ -2,7 +2,15 @@
 // it does not know on the next edit. So a document is looked at before it gets there.
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model';
 import * as Y from 'yjs';
-import { isNoteLinkUrl, KINDS, MAX_INDENT, nodes, schema, type Kind } from './schema';
+import {
+  isCellPicture,
+  isNoteLinkUrl,
+  KINDS,
+  MAX_INDENT,
+  nodes,
+  schema,
+  type Kind,
+} from './schema';
 
 export interface Problem {
   where: string;
@@ -19,7 +27,10 @@ const cellAttrs = {
     v === null || (Array.isArray(v) && v.every((n) => typeof n === 'number')),
 };
 
-/** For each element this version knows: its attributes, and which elements it may hold ('#' is text). */
+/**
+ * For each element this version knows: its attributes, and which elements it may hold ('#' is text,
+ * '@' a picture in it).
+ */
 const KNOWN: Record<string, { attrs: Record<string, (v: unknown) => boolean>; holds: string[] }> = {
   line: {
     attrs: {
@@ -32,8 +43,8 @@ const KNOWN: Record<string, { attrs: Record<string, (v: unknown) => boolean>; ho
   image: { attrs: { src: text, alt: text }, holds: [] },
   table: { attrs: {}, holds: ['table_row'] },
   table_row: { attrs: {}, holds: ['table_cell', 'table_header'] },
-  table_cell: { attrs: cellAttrs, holds: ['#'] },
-  table_header: { attrs: cellAttrs, holds: ['#'] },
+  table_cell: { attrs: cellAttrs, holds: ['#', '@'] },
+  table_header: { attrs: cellAttrs, holds: ['#', '@'] },
 };
 const TOP = ['line', 'image', 'table'];
 
@@ -50,7 +61,8 @@ export function inspect(body: Y.XmlFragment, links = false): Problem[] {
       if (child instanceof Y.XmlText) {
         if (!allowed.includes('#')) return reject('text in a place that holds none');
         for (const op of child.toDelta() as Delta[]) {
-          if (typeof op.insert !== 'string') reject('embedded object in text');
+          if (typeof op.insert !== 'string' && !(allowed.includes('@') && isCellPicture(op.insert)))
+            reject('embedded object in text');
           for (const [key, value] of Object.entries(op.attributes ?? {})) {
             const name = markName(key);
             if (!Object.hasOwn(schema.marks, name) || (name === 'link' && !links))
@@ -97,7 +109,8 @@ export function viewOnlyDoc(body: Y.XmlFragment): PMNode {
     element.toArray().flatMap((child) => {
       if (!(child instanceof Y.XmlText)) return child instanceof Y.XmlElement ? inline(child) : [];
       return (child.toDelta() as Delta[]).flatMap((op) => {
-        if (typeof op.insert !== 'string' || !op.insert) return [];
+        const picture = isCellPicture(op.insert) && element.nodeName !== 'line';
+        if (!picture && (typeof op.insert !== 'string' || !op.insert)) return [];
         const marks: Mark[] = Object.entries(op.attributes ?? {}).flatMap(([key, value]) => {
           const name = markName(key);
           if (!Object.hasOwn(schema.marks, name)) return [];
@@ -105,7 +118,7 @@ export function viewOnlyDoc(body: Y.XmlFragment): PMNode {
           const href = (value as { href?: unknown } | null)?.href;
           return isNoteLinkUrl(href) ? [schema.mark(name, { href })] : [];
         });
-        return [schema.text(op.insert, marks)];
+        return [schema.text(op.insert as string, marks)];
       });
     });
   const sound = (element: Y.XmlElement, name: string) => element.getAttribute(name) as unknown;

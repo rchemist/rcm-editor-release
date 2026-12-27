@@ -1,4 +1,4 @@
-// Pasted HTML in the shape of a note: every line a block of its own, every table cell one text.
+// Pasted HTML in the shape of a note: every line a block of its own, every table cell one line.
 import { flattenListsIn } from './clipboard';
 
 const LINES = 'p, h1, h2, h3, h4, h5, h6, [data-line]';
@@ -72,7 +72,7 @@ function joinLines(root: HTMLElement): number {
   return joined;
 }
 
-/** Cells hold text only. A table that only lays a page out gives way to its contents. */
+/** Cells hold one line of text and pictures. A table that only lays a page out gives way to its contents. */
 function flattenTables(root: HTMLElement): boolean {
   let changed = false;
   for (const table of root.querySelectorAll('table')) {
@@ -95,9 +95,8 @@ function flattenTables(root: HTMLElement): boolean {
       continue;
     }
     for (const cell of cells) {
-      if (!cell.querySelector(`br, ${BLOCKS}`)) continue;
+      if (!cell.querySelector(`br, :is(${BLOCKS}):not(img)`)) continue;
       changed = true;
-      table.after(...cell.querySelectorAll('img'));
       joinLines(cell);
     }
   }
@@ -167,7 +166,7 @@ function splitLines(root: HTMLElement) {
 export interface PasteTarget {
   /** Pictures that stay. */
   keepsImage(src: string): boolean;
-  /** Into a table cell, which holds one line of text. */
+  /** Into a table cell, which holds one line of text and pictures. */
   intoCell: boolean;
 }
 

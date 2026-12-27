@@ -3,7 +3,7 @@
 // nodes. The tiptap `upload` extension and note mode both drive it through `UploadHost`.
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
-import type { Node as PMNode, NodeType, Schema } from '@tiptap/pm/model';
+import type { Node as PMNode, NodeType, ResolvedPos, Schema } from '@tiptap/pm/model';
 import { Transform } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { base64Uploader, normalizeUploadResult } from './uploaders';
@@ -76,6 +76,8 @@ interface Entry {
   before: boolean;
   /** Drawn as a block where the result lands, not inline at the cursor (see `blockAnchor`). */
   block: boolean;
+  /** What is typed at it goes behind it (`UploadPipelineConfig.leads`). */
+  leads: boolean;
   /** `UploadRemap.tie` of the placeholder position. */
   tied?: unknown;
 }
@@ -137,6 +139,8 @@ export interface UploadPipelineConfig {
   options: () => UploadOptions;
   insert?: InsertResult;
   remap?: UploadRemap;
+  /** Places where what is typed at a placeholder goes behind it (default: in front of it). */
+  leads?: ($pos: ResolvedPos) => boolean;
 }
 
 export const UPLOAD_PLUGIN_KEY = new PluginKey<DecorationSet>('rcmUpload');
@@ -566,6 +570,7 @@ export function createUploadPipeline(storage: UploadStorage, config: UploadPipel
         previewUrl: null,
         before: false,
         block: anchor !== null,
+        leads: anchor === null && (config.leads?.(tr.doc.resolve(at)) ?? false),
       };
       storage.entries.set(entry.id, entry);
       actions.push({ type: 'add', id: entry.id, pos: anchor ?? at });
@@ -588,7 +593,7 @@ export function createUploadPipeline(storage: UploadStorage, config: UploadPipel
       key: `rcm-upload:${entry.id}:${entry.status}`,
       // Orders placeholders at one anchor by file; a negative side also keeps a moved-ahead
       // placeholder alive when the result behind it is deleted.
-      side: entry.before ? entry.id - 1e9 : entry.id,
+      side: entry.before || entry.leads ? entry.id - 1e9 : entry.id,
       stopEvent: () => true,
       ignoreSelection: true,
     });

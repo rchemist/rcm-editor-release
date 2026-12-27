@@ -4,7 +4,7 @@
 // One flat list of blocks. A line's look (heading, list, checkbox) is data on the line, never a
 // wrapper element: y-prosemirror replaces an element whose type changes or that the schema rejects,
 // and whatever another device typed into it meanwhile goes with it.
-import { Schema, type DOMOutputSpec, type NodeType } from '@tiptap/pm/model';
+import { Schema, type DOMOutputSpec, type Node as PMNode, type NodeType } from '@tiptap/pm/model';
 import { tableNodes } from '@tiptap/pm/tables';
 
 export const KINDS = ['body', 'title', 'heading', 'bullet', 'number', 'check'] as const;
@@ -45,7 +45,11 @@ export const lineDataset = (attrs: LineAttrs) => ({
 
 // Every content rule allows "none": two devices can each remove part of a table, and the merged
 // remains must still be something the schema accepts.
-const table = tableNodes({ tableGroup: 'block', cellContent: 'text*', cellAttributes: {} });
+const table = tableNodes({
+  tableGroup: 'block',
+  cellContent: '(text | cell_image)*',
+  cellAttributes: {},
+});
 
 export const schema = new Schema({
   nodes: {
@@ -86,8 +90,30 @@ export const schema = new Schema({
       ],
       toDOM: (node) => ['img', { src: node.attrs.src as string, alt: node.attrs.alt as string }],
     },
+    /** A picture in a table cell, stored as an embed in the cell's text (`cellPictures.ts`). */
+    cell_image: {
+      inline: true,
+      atom: true,
+      // Selected by an arrow key, it would be replaced by what is typed next.
+      selectable: false,
+      attrs: { src: {}, alt: { default: '' } },
+      parseDOM: [
+        {
+          tag: 'img[src]',
+          context: 'table_cell/|table_header/',
+          priority: 60,
+          getAttrs: (dom) => ({ src: dom.getAttribute('src'), alt: dom.getAttribute('alt') ?? '' }),
+        },
+      ],
+      toDOM: (node) => ['img', { src: node.attrs.src as string, alt: node.attrs.alt as string }],
+    },
     table: { ...table.table, content: 'table_row*' },
-    table_row: { ...table.table_row, content: '(table_cell | table_header)*' },
+    table_row: {
+      ...table.table_row,
+      content: '(table_cell | table_header)*',
+      // A cell holds text itself, so what is typed at a cursor between two cells would make a new cell.
+      allowGapCursor: false,
+    },
     table_cell: table.table_cell,
     table_header: table.table_header,
     text: { group: 'inline' },
@@ -114,7 +140,31 @@ export const schema = new Schema({
   },
 });
 
+export interface CellPicture {
+  image: { src: string; alt: string };
+}
+/** What stands for a picture in a cell's text. */
+export const isCellPicture = (embed: unknown): embed is CellPicture => {
+  const only = (value: unknown, ...keys: string[]) =>
+    typeof value === 'object' &&
+    value !== null &&
+    Object.keys(value).sort().join() === keys.sort().join();
+  if (!only(embed, 'image')) return false;
+  const { image } = embed as CellPicture;
+  return only(image, 'src', 'alt') && [image.src, image.alt].every((v) => typeof v === 'string');
+};
+
+// y-prosemirror makes every part of a stored text through this, the pictures too.
+const plainText = schema.text.bind(schema);
+schema.text = (text: unknown, marks) =>
+  isCellPicture(text)
+    ? schema.nodes.cell_image!.create(text.image, null, marks ?? undefined)
+    : plainText(text as string, marks);
+
+export const isCell = (node: PMNode) =>
+  node.type === schema.nodes.table_cell || node.type === schema.nodes.table_header;
+
 export const nodes = schema.nodes as Record<
-  'line' | 'image' | 'table' | 'table_row' | 'table_cell' | 'table_header',
+  'line' | 'image' | 'cell_image' | 'table' | 'table_row' | 'table_cell' | 'table_header',
   NodeType
 >;

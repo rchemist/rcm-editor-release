@@ -28,6 +28,8 @@ declare global {
       /** `?files`: what the uploader got, and the names of the files that were not taken. */
       uploaded: { name: string; type: string }[];
       rejected: string[];
+      /** `&slow`: ends the last upload. */
+      finish?: () => void;
     };
   }
 }
@@ -89,7 +91,11 @@ function WithComments() {
   );
 }
 
-/** `?files`: an uploader that stores nothing, and a host that is told what is no picture. */
+const PICTURE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"><rect width="800" height="400" fill="teal"/></svg>',
+)}`;
+/** `?files`: an uploader that stores nothing, and a host that is told what is no
+ * picture. `&shown`: pictures are 800 by 400. */
 const WithFiles = () => (
   <NoteEditor
     body={body}
@@ -97,9 +103,11 @@ const WithFiles = () => (
     uploadImage={async ({ name, type }) => {
       const { uploaded } = window.__rcmNote!;
       uploaded.push({ name, type });
-      return `picture${uploaded.length}`;
+      const id = `picture${uploaded.length}`;
+      if (query.has('slow')) await new Promise<void>((end) => (window.__rcmNote!.finish = end));
+      return id;
     }}
-    resolveAsset={() => null}
+    resolveAsset={() => (query.has('shown') ? PICTURE : null)}
     onFilesRejected={(files) => void window.__rcmNote!.rejected.push(...files.map((f) => f.name))}
   />
 );

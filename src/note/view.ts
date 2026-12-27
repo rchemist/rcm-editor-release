@@ -197,8 +197,9 @@ export const imageView =
   (images: ImageSource): NodeViewConstructor =>
   (initial, view) => {
     let node = initial;
+    // In a table cell it stands in the text.
     const dom = document.createElement('figure');
-    dom.className = 'photo';
+    dom.className = initial.isInline ? 'photo photo--cell' : 'photo';
     const img = document.createElement('img');
     img.draggable = false;
     const note = document.createElement('figcaption');

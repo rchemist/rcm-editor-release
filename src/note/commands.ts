@@ -13,7 +13,7 @@ import {
 } from '@tiptap/pm/tables';
 import { onWholeTable } from './editor';
 import { redo, undo } from 'y-prosemirror';
-import { LIST_KINDS, MAX_INDENT, nodes, schema, type Kind, type LineAttrs } from './schema';
+import { isCell, LIST_KINDS, MAX_INDENT, nodes, schema, type Kind, type LineAttrs } from './schema';
 
 function selectedLines(state: EditorState): { node: PMNode; pos: number }[] {
   const { from, to } = state.selection;
@@ -125,9 +125,29 @@ export function insertTable(rows = 3, columns = 2): Command {
   return insertBlock(nodes.table.create(null, Array.from({ length: rows }, row)));
 }
 
+/** Below the line the cursor is in, or in a table cell where the cursor is. */
 export function insertImage(src: string, alt: string): Command {
-  return insertBlock(nodes.image.create({ src, alt }));
+  return (state, dispatch, view) => {
+    const { $to } = state.selection;
+    if (!isCell($to.parent))
+      return insertBlock(nodes.image.create({ src, alt }))(state, dispatch, view);
+    const tr = state.tr.insert($to.pos, nodes.cell_image.create({ src, alt }));
+    tr.setSelection(TextSelection.create(tr.doc, $to.pos + 1));
+    dispatch?.(tr.scrollIntoView());
+    return true;
+  };
 }
+
+/** Takes away the picture beside the cursor in a cell. Browsers differ on what they would delete. */
+const deletePicture =
+  (side: 'nodeBefore' | 'nodeAfter'): Command =>
+  (state, dispatch) => {
+    const { empty, $from } = state.selection;
+    if (!empty || $from[side]?.type !== nodes.cell_image) return false;
+    const from = side === 'nodeBefore' ? $from.pos - 1 : $from.pos;
+    dispatch?.(state.tr.delete(from, from + 1).scrollIntoView());
+    return true;
+  };
 
 /** What typing at the start of a line turns into a list. */
 const SHORTCUTS: [RegExp, Kind][] = [
@@ -204,7 +224,8 @@ export const editingKeymap: Record<string, Command> = {
   'Mod-]': commands.indent,
   'Mod-[': commands.outdent,
   Enter: splitLine,
-  Backspace: chainCommands(clearFormat, baseKeymap.Backspace!),
+  Backspace: chainCommands(clearFormat, deletePicture('nodeBefore'), baseKeymap.Backspace!),
+  Delete: chainCommands(deletePicture('nodeAfter'), baseKeymap.Delete!),
   Tab: chainCommands(goToNextCell(1), commands.indent),
   'Shift-Tab': chainCommands(goToNextCell(-1), commands.outdent),
 };

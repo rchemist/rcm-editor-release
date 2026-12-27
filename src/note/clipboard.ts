@@ -1,5 +1,11 @@
 // The note is flat, other apps are not: lists leave as real ul/ol and come back as lines.
-import { DOMSerializer, Fragment, Slice, type ResolvedPos } from '@tiptap/pm/model';
+import {
+  DOMSerializer,
+  Fragment,
+  Slice,
+  type Node as PMNode,
+  type ResolvedPos,
+} from '@tiptap/pm/model';
 import { LIST_KINDS, lineDataset, nodes, schema, type LineAttrs } from './schema';
 
 const plain = DOMSerializer.fromSchema(schema);
@@ -133,6 +139,38 @@ export function flattenListsIn(body: HTMLElement): void {
     if (slice) out[0]?.setAttribute('data-pm-slice', slice);
     list.replaceWith(...out);
   }
+}
+
+/**
+ * Text cut out of a cell, on its way to somewhere else in the note: a line holds no pictures, and
+ * ProseMirror would drop them. They become pictures between lines.
+ */
+export function outOfCell(slice: Slice): Slice {
+  let { content, openStart, openEnd } = slice;
+  while (openStart > 0 && openEnd > 0 && content.childCount === 1 && !content.firstChild!.isLeaf) {
+    content = content.firstChild!.content;
+    openStart--;
+    openEnd--;
+  }
+  const inline = content.content;
+  if (!inline.some((node) => node.type === nodes.cell_image)) return slice;
+  const blocks: PMNode[] = [];
+  let text: PMNode[] = [];
+  const endLine = () => {
+    if (text.length) blocks.push(nodes.line.create(null, text));
+    text = [];
+  };
+  for (const node of inline) {
+    if (node.type !== nodes.cell_image) {
+      text.push(node);
+      continue;
+    }
+    endLine();
+    blocks.push(nodes.image.create(node.attrs));
+  }
+  endLine();
+  const open = (node: PMNode) => (node.type === nodes.line ? 1 : 0);
+  return new Slice(Fragment.from(blocks), open(blocks[0]!), open(blocks.at(-1)!));
 }
 
 /** Plain text keeps its line breaks, empty lines included. */

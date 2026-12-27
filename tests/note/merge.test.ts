@@ -109,7 +109,10 @@ function elements(doc: Y.Doc) {
         .map((t) =>
           t
             .toDelta()
-            .map((d: { insert: string }) => d.insert)
+            // A picture in a cell is named by one character, and followed like it.
+            .map((d: { insert: string | CellPicture }) =>
+              typeof d.insert === 'string' ? d.insert : d.insert.image.src,
+            )
             .join(''),
         )
         .join('');
@@ -142,6 +145,7 @@ function take(pool: string[], text: string): boolean {
   return true;
 }
 
+type CellPicture = { image: { src: string } };
 type Side = ReturnType<typeof open>;
 type Rng = ReturnType<typeof random>;
 
@@ -199,6 +203,17 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
           s.view.dispatch(
             s.view.state.tr.insertText(Array.from({ length: 1 + rng.below(3) }, fresh).join('')),
           );
+      },
+    },
+    {
+      name: 'picture in a cell',
+      weight: 4,
+      deletes: false,
+      moves: false,
+      run: (s) => {
+        if (!place(s, 'cell')) return;
+        const picture = nodes.cell_image.create({ src: fresh() });
+        s.view.dispatch(s.view.state.tr.insert(s.view.state.selection.from, picture));
       },
     },
     {
@@ -432,7 +447,8 @@ function play(seed: number, joins: boolean, tally: Tally) {
     const cursors = [a, b].map((side) => {
       const lines = textblocks(side.view).filter((block) => block.line);
       const block = lines[rng.below(lines.length)];
-      if (!block) return undefined;
+      // The line of a note that a merge emptied is only shown.
+      if (!block || side.doc.getXmlFragment(BODY).length === 0) return undefined;
       cursor(side.view, block.pos + 1 + rng.below(block.size + 1));
       return { element: lineElement(side), previous: before(side) };
     });

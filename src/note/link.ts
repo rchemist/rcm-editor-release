@@ -84,7 +84,7 @@ export function stripLinks(slice: Slice): Slice {
     const out: PMNode[] = [];
     content.forEach((node) => {
       out.push(
-        node.isText ? node.mark(link.removeFromSet(node.marks)) : node.copy(strip(node.content)),
+        node.isInline ? node.mark(link.removeFromSet(node.marks)) : node.copy(strip(node.content)),
       );
     });
     return Fragment.from(out);
