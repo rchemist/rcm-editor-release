@@ -7,6 +7,7 @@
 // (`schema.ts`). Writing, the cells with pictures are written here.
 import type { Mark, Node as PMNode } from '@tiptap/pm/model';
 import * as Y from 'yjs';
+import { alignBlocks } from './alignBlocks';
 import { isCell, nodes } from './schema';
 
 type Attributes = Record<string, unknown>;
@@ -125,7 +126,7 @@ const needsCare = (stored: Y.XmlElement, cell: PMNode) =>
   stored.toArray().some((child) => !(child instanceof Y.XmlText) || holdsEmbed(child));
 
 /**
- * Around y-prosemirror writing `doc`: cells with pictures are written first, each into its own text,
+ * Around y-prosemirror writing `doc`: each block gets its element (`alignBlocks`), then cells with pictures are written first, each into its own text,
  * and taken as done (`mapping`). What it wrote itself, for a table that is new or changed its shape, is
  * put right afterwards. Runs in one transaction.
  */
@@ -136,6 +137,7 @@ export function writeAround(
   doc: PMNode,
   write: () => void,
 ) {
+  alignBlocks(body, mapping, doc);
   const same = new Set(before.content.content);
   const unchanged = (_stored: Y.XmlElement, table: PMNode) => same.has(table);
   cellsOf(body, doc, unchanged, (stored, cell) => {
@@ -145,9 +147,8 @@ export function writeAround(
     writeCell(stored, deltaOf(cell));
     mapping.set(stored, cell);
   });
-  // A block that moved past a table can have it stored anew, or have another table written over it,
-  // though neither changed here. y-prosemirror counts no picture when it replaces a cell's text, and
-  // leaves some of it behind. So every cell it wrote is made to say what the editor shows.
+  // A table that is new here, moved or changed its shape is written by y-prosemirror, which counts no
+  // picture when it replaces a cell's text, and leaves some of it behind. So every cell it wrote is made to say what the editor shows.
   const kept = new Map<unknown, unknown>();
   body.toArray().forEach((stored) => {
     if (!(stored instanceof Y.XmlElement) || stored.nodeName !== 'table') return;

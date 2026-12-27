@@ -132,9 +132,42 @@ const places = (doc: Y.Doc) => {
     ),
   );
 };
+/** The stored attributes of each file block. */
+const filesIn = (doc: Y.Doc) =>
+  doc
+    .getXmlFragment(BODY)
+    .toArray()
+    .flatMap((child) =>
+      child instanceof Y.XmlElement && child.nodeName === 'file' ? [child.getAttributes()] : [],
+    );
+/** Everything about a file follows from its src. Neighbours share a type or a size, as real ones do. */
+const fileNamed = (src: string) => ({
+  src,
+  name: `${src}.bin`,
+  type: Number(src) % 2 ? 'application/pdf' : 'audio/mp4',
+  size: String(100 + (Number(src) % 3)),
+});
+/**
+ * The size of each top-level block, by the identity Yjs merges by. A table that a merge left without
+ * a cell counts nothing: the next edit takes it away.
+ */
+const blockSizes = (side: Side) =>
+  new Map(
+    side.doc
+      .getXmlFragment(BODY)
+      .toArray()
+      .map((child, i) => {
+        const { client, clock } = child._item!.id;
+        const node = side.view.state.doc.child(i);
+        let cells = 0;
+        if (node.type === nodes.table) node.forEach((row) => void (cells += row.childCount));
+        const empty = node.type === nodes.table && cells === 0;
+        return [`${client}:${clock}`, empty ? 0 : node.nodeSize] as const;
+      }),
+  );
 const chars = (doc: Y.Doc) => [...elements(doc).values()].map((e) => e.text).join('');
 /** Takes the characters of `text` out of `pool`, if all of them are in it. */
-function take(pool: string[], text: string): boolean {
+function take(pool: string[], text: Iterable<string>): boolean {
   const rest = [...pool];
   for (const c of text) {
     const at = rest.indexOf(c);
@@ -185,13 +218,21 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
     const i = rng.below(lines.length - 1);
     return [lines[i]!, lines[Math.min(i + 1 + rng.below(2), lines.length - 1)]!] as const;
   };
+  let fileCount = 0;
+  const newFile = () => nodes.file.create(fileNamed(String(++fileCount)));
+  const anyFile = (side: Side) => {
+    const at: number[] = [];
+    side.view.state.doc.forEach((node, pos) => void (node.type === nodes.file && at.push(pos)));
+    return at[rng.below(at.length)];
+  };
 
   const ops: {
     name: string;
     weight: number;
     deletes: boolean;
     moves: boolean;
-    run: (side: Side) => void;
+    /** Returns the size of the block it moved. */
+    run: (side: Side) => number | void;
   }[] = [
     {
       name: 'type',
@@ -203,6 +244,54 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
           s.view.dispatch(
             s.view.state.tr.insertText(Array.from({ length: 1 + rng.below(3) }, fresh).join('')),
           );
+      },
+    },
+    {
+      name: 'insert file',
+      weight: 4,
+      deletes: false,
+      moves: false,
+      run: (s) => {
+        if (!place(s, 'line')) return;
+        s.view.dispatch(s.view.state.tr.insert(s.view.state.selection.$from.after(1), newFile()));
+      },
+    },
+    {
+      name: 'delete file',
+      weight: 1,
+      deletes: true,
+      moves: false,
+      run: (s) => {
+        const pos = anyFile(s);
+        if (pos !== undefined) s.view.dispatch(s.view.state.tr.delete(pos, pos + 1));
+      },
+    },
+    {
+      name: 'replace file',
+      weight: 2,
+      deletes: true,
+      moves: false,
+      run: (s) => {
+        const pos = anyFile(s);
+        if (pos !== undefined)
+          s.view.dispatch(s.view.state.tr.replaceWith(pos, pos + 1, newFile()));
+      },
+    },
+    {
+      name: 'move file',
+      weight: 3,
+      deletes: false,
+      moves: true,
+      run: (s) => {
+        const pos = anyFile(s);
+        if (pos === undefined) return;
+        const { doc, tr } = s.view.state;
+        const file = doc.nodeAt(pos)!;
+        const ends: number[] = [0];
+        doc.forEach((node, at) => void ends.push(at + node.nodeSize));
+        tr.delete(pos, pos + 1);
+        s.view.dispatch(tr.insert(tr.mapping.map(ends[rng.below(ends.length)]!), file));
+        return file.nodeSize;
       },
     },
     {
@@ -366,7 +455,7 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
     },
     {
       name: 'move a block',
-      weight: joins ? 3 : 0,
+      weight: 3,
       deletes: false,
       moves: true,
       run: (s) => {
@@ -375,10 +464,9 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
         doc.forEach((node, at) => void ends.push(at + node.nodeSize));
         const i = rng.below(doc.childCount);
         const block = doc.child(i);
-        // A table is not dragged as one. Moved past another, y-prosemirror writes one over the other.
-        if (block.type === nodes.table) return;
         tr.delete(ends[i]!, ends[i + 1]!);
         s.view.dispatch(tr.insert(tr.mapping.map(ends[rng.below(ends.length)]!), block));
+        return block.nodeSize;
       },
     },
     {
@@ -405,7 +493,7 @@ interface Tally {
   typed: number;
   /** Gone because the other device deleted the whole line or cell holding it. */
   covered: number;
-  /** Gone because the other device joined away the line it was typed into. */
+  /** Gone because the other device joined away or moved the block it was typed into. */
   joinedAway: number;
   /** Older text that one device moved (split or join) and the other then deleted where it moved to or from. */
   movedAndDeleted: number;
@@ -432,11 +520,27 @@ function play(seed: number, joins: boolean, tally: Tally) {
       const deleted = new Set<string>();
       const covered = new Set<string>();
       const moved = new Set<string>();
+      const filesGone = new Set<string>();
       const typedFrom = code;
       for (let i = 0; i < 8; i++) {
         const op = next();
         const [before, elementsBefore] = [chars(side.doc), elements(side.doc)];
-        op.run(side);
+        const filesBefore = filesIn(side.doc);
+        const blocks = blockSizes(side);
+        const movedSize = op.run(side);
+        if (typeof movedSize === 'number') {
+          // One side of what crossed is stored anew, never the larger one, and nothing beside it.
+          const left = blockSizes(side);
+          const anew = [...blocks].reduce((sum, [id, size]) => sum + (left.has(id) ? 0 : size), 0);
+          expect(anew, where(`${op.name} replaced too much`)).toBeLessThanOrEqual(movedSize);
+        }
+        // Counted: when both devices moved a card it is there twice, and one of the two can go.
+        const lost = filesBefore.map((file) => file.src!);
+        for (const { src } of filesIn(side.doc)) take(lost, [src!]);
+        lost.forEach((src) => filesGone.add(src));
+        // Backspace right behind a card takes the card, as it does a picture.
+        if (!op.deletes && op.name !== 'join')
+          expect(lost, where(`${op.name} removed a file`)).toEqual([]);
         // Counted, not just looked up: an earlier merge can have left a character in two places.
         const gone = [...before];
         for (const c of chars(side.doc)) {
@@ -453,7 +557,10 @@ function play(seed: number, joins: boolean, tally: Tally) {
             op.deletes || op.moves || text === '',
             where(`${op.name} replaced an element`),
           ).toBe(true);
-          (take(gone, text) ? covered : moved).add(id);
+          const whole = take(gone, text);
+          // Without joins only a block that was moved takes along what another device typed in it.
+          if (!joins && !op.moves) expect(whole, where(`${op.name} moved text away`)).toBe(true);
+          (whole ? covered : moved).add(id);
         }
       }
       const typed = Array.from({ length: code - typedFrom }, (_, i) =>
@@ -466,6 +573,8 @@ function play(seed: number, joins: boolean, tally: Tally) {
         moved,
         typed: new Set(typed),
         places: places(side.doc),
+        files: filesIn(side.doc).map((file) => file.src!),
+        filesGone,
         state: Y.encodeStateAsUpdate(side.doc),
       };
     });
@@ -509,6 +618,13 @@ function play(seed: number, joins: boolean, tally: Tally) {
     expect(a.doc.getXmlFragment(BODY).toString(), where('Y.Docs differ')).toBe(
       b.doc.getXmlFragment(BODY).toString(),
     );
+    // A file block is one file, never a mix of two, and none goes that nobody took away.
+    const files = filesIn(a.doc);
+    for (const file of files) expect(file, where('mixed file')).toEqual(fileNamed(file.src!));
+    const kept = new Set(files.map((file) => file.src!));
+    for (const src of [...sa.files, ...sb.files])
+      if (!sa.filesGone.has(src) && !sb.filesGone.has(src))
+        expect(kept.has(src), where(`file ${src} vanished without cause`)).toBe(true);
     expect(a.view.state.doc.toJSON(), where('editors differ')).toEqual(b.view.state.doc.toJSON());
     const stored = viewOnlyDoc(a.doc.getXmlFragment(BODY));
     const expected = stored.childCount ? stored : schema.node('doc', null, [nodes.line.create()]);
@@ -547,6 +663,70 @@ function play(seed: number, joins: boolean, tally: Tally) {
 }
 
 const SEEDS = Number(process.env.SEEDS ?? 40);
+/** `PART=2/4` plays every fourth seed from the second on, to run the parts side by side. */
+const [PART, PARTS] = (process.env.PART ?? '1/1').split('/').map(Number) as [number, number];
+
+describe('blocks that were moved or replaced', () => {
+  const table = (...cells: string[]) =>
+    nodes.table.create(null, [
+      nodes.table_row.create(
+        null,
+        cells.map((text) => nodes.table_cell.create(null, schema.text(text))),
+      ),
+    ]);
+  const file = (src: string) => nodes.file.create({ ...fileNamed(src), src });
+  /** Two devices with a note of these blocks. */
+  const pairOf = (...blocks: Parameters<typeof schema.node>[2][]) => {
+    const [first] = pair('');
+    const { state, dispatch } = first.view;
+    dispatch.call(first.view, state.tr.replaceWith(0, state.doc.content.size, blocks as never));
+    return [open(copyOf(first.doc, 3)), open(copyOf(first.doc, 4))] as const;
+  };
+  const move = (side: Side, index: number, before: number) => {
+    const { doc, tr } = side.view.state;
+    const ends = [0];
+    doc.forEach((node, at) => void ends.push(at + node.nodeSize));
+    tr.delete(ends[index]!, ends[index + 1]!);
+    side.view.dispatch(tr.insert(tr.mapping.map(ends[before]!), doc.child(index)));
+  };
+
+  it('keeps text typed into a table while a line and a small table move past it', () => {
+    const [a, b] = pairOf(
+      nodes.line.create(null, schema.text('ab')),
+      table('one', 'two', 'three'),
+      table('x'),
+      nodes.line.create(),
+    );
+    move(a, 0, 2);
+    move(a, 2, 0);
+    typeAfter(b.view, 'two', 'NEW');
+    exchange(a, b);
+    for (const side of [a, b]) {
+      expect(texts(side.view)).toEqual(['x', 'onetwoNEWthree', 'ab', '']);
+    }
+  });
+
+  it('keeps the file put in the place of one that another device deleted', () => {
+    const [a, b] = pairOf(file('1'), nodes.line.create());
+    a.view.dispatch(a.view.state.tr.replaceWith(0, 1, file('2')));
+    b.view.dispatch(b.view.state.tr.delete(0, 1));
+    exchange(a, b);
+    for (const side of [a, b]) expect(filesIn(side.doc)).toEqual([fileNamed('2')]);
+  });
+
+  it('writes each of several distant changes into the block that changed', () => {
+    const [a, b] = pair('one', 'two', 'three', 'four');
+    const { tr } = a.view.state;
+    tr.insertText('!', at(a.view, 'four'));
+    tr.insert(at(a.view, 'two') + 1, nodes.line.create(null, schema.text('added')));
+    tr.insertText('!', at(a.view, 'one'));
+    a.view.dispatch(tr);
+    typeAfter(b.view, 'three', 'NEW');
+    exchange(a, b);
+    for (const side of [a, b])
+      expect(texts(side.view)).toEqual(['one!', 'two', 'added', 'threeNEW', 'four!']);
+  });
+});
 
 describe(`random edits apart, then merged (seeds 1-${SEEDS}, 3 rounds, 8 operations a side)`, () => {
   it.each([
@@ -565,11 +745,9 @@ describe(`random edits apart, then merged (seeds 1-${SEEDS}, 3 rounds, 8 operati
         duplicated: 0,
         restored: 0,
       };
-      for (let seed = 1; seed <= SEEDS; seed++) play(seed, joins, tally);
+      for (let seed = PART; seed <= SEEDS; seed += PARTS) play(seed, joins, tally);
       process.stdout.write(`TALLY joins=${joins} seeds=${SEEDS} ${JSON.stringify(tally)}\n`);
       expect([...errors.mock.calls, ...warnings.mock.calls]).toEqual([]);
-      // Without joins nothing is lost that the other device did not delete whole.
-      if (!joins) expect(tally.joinedAway).toBe(0);
     },
     600_000,
   );
@@ -577,7 +755,17 @@ describe(`random edits apart, then merged (seeds 1-${SEEDS}, 3 rounds, 8 operati
 
 describe('seeds that once failed', () => {
   // 3602: a merge left a table without a cell; Backspace after it selected the table whole and threw.
-  it.each([[3602, true]] as const)('seed %i', (seed, joins) => {
+  // 755: a table the last merge left uneven was mended by the edit that moved a line past it, and stored anew.
+  // 86: the same, and the table was what moved: what counts is the size it was stored with.
+  // 1133: a table without a cell went along with the edit that moved a card.
+  // 2178: a card that was there twice; each device deleted one of the two.
+  it.each([
+    [3602, true],
+    [755, false],
+    [86, false],
+    [2178, true],
+    [1133, false],
+  ] as const)('seed %i', (seed, joins) => {
     play(seed, joins, {
       typed: 0,
       covered: 0,

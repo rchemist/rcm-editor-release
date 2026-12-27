@@ -41,6 +41,7 @@ const KNOWN: Record<string, { attrs: Record<string, (v: unknown) => boolean>; ho
     holds: ['#'],
   },
   image: { attrs: { src: text, alt: text }, holds: [] },
+  file: { attrs: { src: text, name: text, type: text, size: text }, holds: [] },
   table: { attrs: {}, holds: ['table_row'] },
   table_row: { attrs: {}, holds: ['table_cell', 'table_header'] },
   table_cell: { attrs: cellAttrs, holds: ['#', '@', 'cell_image'] },
@@ -48,7 +49,7 @@ const KNOWN: Record<string, { attrs: Record<string, (v: unknown) => boolean>; ho
   // As 0.11.0 could store a picture in a cell. Opening the note puts it right (`mendCells`).
   cell_image: { attrs: { src: text, alt: text }, holds: [] },
 };
-const TOP = ['line', 'image', 'table'];
+const TOP = ['line', 'image', 'file', 'table'];
 
 const markName = (key: string) => /^(.*)--[a-zA-Z0-9+/=]{8}$/.exec(key)?.[1] ?? key;
 type Delta = { insert: unknown; attributes?: Record<string, unknown> };
@@ -90,6 +91,8 @@ export function inspect(body: Y.XmlFragment, links = false): Problem[] {
       }
       if (/^(cell_)?image$/.test(child.nodeName) && typeof child.getAttribute('src') !== 'string')
         reject('image without a source');
+      if (child.nodeName === 'file' && typeof child.getAttribute('src') !== 'string')
+        reject('file without a source');
       walk(child, known.holds, where);
     });
   };
@@ -148,6 +151,15 @@ export function viewOnlyDoc(body: Y.XmlFragment): PMNode {
       const src = sound(child, 'src');
       if (child.nodeName === 'image' && typeof src === 'string')
         return [nodes.image.create({ src })];
+      if (child.nodeName === 'file' && typeof src === 'string')
+        return [
+          nodes.file.create({
+            src,
+            name: typeof sound(child, 'name') === 'string' ? sound(child, 'name') : '',
+            type: typeof sound(child, 'type') === 'string' ? sound(child, 'type') : '',
+            size: typeof sound(child, 'size') === 'string' ? sound(child, 'size') : '',
+          }),
+        ];
       const holdsElements = child.toArray().some((inner) => inner instanceof Y.XmlElement);
       if (child.nodeName !== 'line' && holdsElements) return blocks(child);
       const kind = sound(child, 'kind') as Kind;
@@ -175,6 +187,7 @@ export function textsOf(parent: Y.XmlFragment): Y.XmlText[][] {
     if (child.nodeName === 'table')
       return elements(child).flatMap((row) => elements(row).map((cell) => texts(cell)));
     if (child.nodeName === 'image' && typeof child.getAttribute('src') === 'string') return [];
+    if (child.nodeName === 'file' && typeof child.getAttribute('src') === 'string') return [];
     if (child.nodeName !== 'line' && elements(child).length) return textsOf(child);
     return [texts(child)];
   });

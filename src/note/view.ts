@@ -175,6 +175,178 @@ export const tableView: NodeViewConstructor = (initial) => {
   };
 };
 
+export interface NoteFile {
+  src: string;
+  name: string;
+  type: string;
+  size: string;
+}
+export interface NoteFileLook {
+  icon?: Node | string;
+  detail?: string;
+  progress?: number;
+  state?: 'missing';
+}
+export interface FileSource {
+  describeFile?: (file: NoteFile) => NoteFileLook | null | undefined;
+  onOpenFile?: (file: NoteFile) => void;
+}
+
+export const fileCards = new WeakMap<EditorView, Set<{ src(): string; refresh(): void }>>();
+
+function formatSize(size: string): string {
+  if (!/^\d+$/.test(size)) return '';
+  let value = Number(size);
+  for (const unit of ['B', 'KB', 'MB', 'GB']) {
+    if (value < 1024 || unit === 'GB') {
+      const shown = unit === 'B' ? String(Math.trunc(value)) : String(Math.round(value * 10) / 10);
+      return `${shown} ${unit}`;
+    }
+    value /= 1024;
+  }
+  return '';
+}
+
+function graphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+    return [...segments].map((s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+function defaultIcon(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M6 2h8l4 4v16H6z M14 2v4h4 M9 12h6 M9 16h6');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.setAttribute('stroke-linecap', 'round');
+  svg.append(path);
+  return svg;
+}
+
+export const fileView =
+  (files: FileSource): NodeViewConstructor =>
+  (initial, view) => {
+    let node = initial;
+    const dom = document.createElement('div');
+    dom.className = 'file';
+    dom.contentEditable = 'false';
+    const iconBox = document.createElement('span');
+    iconBox.className = 'file__icon';
+    const nameBox = document.createElement('span');
+    nameBox.className = 'file__name';
+    const head = document.createElement('span');
+    head.className = 'file__head';
+    const tail = document.createElement('span');
+    tail.className = 'file__tail';
+    nameBox.append(head, tail);
+    const detail = document.createElement('span');
+    detail.className = 'file__detail';
+    const progress = document.createElement('div');
+    progress.className = 'file__progress';
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-valuemin', '0');
+    progress.setAttribute('aria-valuemax', '100');
+    const fill = document.createElement('div');
+    fill.className = 'file__progress-fill';
+    progress.append(fill);
+    dom.append(iconBox, nameBox, detail, progress);
+
+    const file = (): NoteFile => ({
+      src: node.attrs.src as string,
+      name: node.attrs.name as string,
+      type: node.attrs.type as string,
+      size: node.attrs.size as string,
+    });
+    let icon: { shown: Node | string | undefined } | undefined;
+    const render = () => {
+      const look = files.describeFile?.(file()) ?? undefined;
+      const name = (node.attrs.name as string).normalize('NFC');
+      dom.title = name;
+      const parts = graphemes(name);
+      if (parts.length > 10) {
+        head.textContent = parts.slice(0, -10).join('');
+        tail.textContent = parts.slice(-10).join('');
+      } else {
+        head.textContent = name;
+        tail.textContent = '';
+      }
+      // The same icon stays as it is while the progress moves.
+      if (icon === undefined || look?.icon !== icon.shown) {
+        icon = { shown: look?.icon };
+        // A copy, as the host may give one element for several cards.
+        if (look?.icon instanceof Node) iconBox.replaceChildren(look.icon.cloneNode(true));
+        else if (typeof look?.icon === 'string') iconBox.textContent = look.icon;
+        else iconBox.replaceChildren(defaultIcon());
+      }
+      detail.textContent = look?.detail ?? formatSize(node.attrs.size as string);
+      detail.hidden = detail.textContent === '';
+      if (look?.progress !== undefined && Number.isFinite(look.progress)) {
+        const pct = Math.round(Math.min(1, Math.max(0, look.progress)) * 100);
+        progress.hidden = false;
+        progress.setAttribute('aria-valuenow', String(pct));
+        fill.style.width = `${pct}%`;
+      } else progress.hidden = true;
+      if (look?.state === 'missing') dom.dataset.state = 'missing';
+      else delete dom.dataset.state;
+      if (files.onOpenFile) dom.setAttribute('role', 'button');
+      else dom.removeAttribute('role');
+      // In a note being written the editor has the focus, and Enter reaches it there.
+      if (files.onOpenFile && !view.editable) dom.tabIndex = 0;
+      else dom.removeAttribute('tabindex');
+    };
+    render();
+    const card = { src: () => node.attrs.src as string, refresh: render };
+    const set = fileCards.get(view) ?? new Set();
+    fileCards.set(view, set);
+    set.add(card);
+
+    let down: { x: number; y: number } | null = null;
+    let touched = false;
+    dom.addEventListener('pointerdown', (event) => {
+      touched = event.pointerType === 'touch';
+      down = { x: event.clientX, y: event.clientY };
+    });
+    // A tap leaves focus, keyboard and selection where they are. ProseMirror selects on a mouse press.
+    dom.addEventListener('mousedown', (event) => {
+      if (touched) event.preventDefault();
+    });
+    dom.addEventListener('click', (event) => {
+      event.preventDefault();
+      const from = down;
+      down = null;
+      if (event.shiftKey) return;
+      if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 5) return;
+      files.onOpenFile?.(file());
+    });
+    dom.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || view.editable) return;
+      event.preventDefault();
+      files.onOpenFile?.(file());
+    });
+    return {
+      dom,
+      update(next) {
+        if (next.type !== node.type) return false;
+        node = next;
+        render();
+        return true;
+      },
+      stopEvent: (event) =>
+        event.type === 'keydown' || (touched && /^(?:mouse|touch|click)/.test(event.type)),
+      ignoreMutation: () => true,
+      destroy() {
+        set.delete(card);
+      },
+    };
+  };
+
 /** Where the pictures of a note come from; `src` in the document only names one. */
 export interface ImageSource {
   /** Every `src` goes through it when given, so nothing is fetched that the host did not name. */

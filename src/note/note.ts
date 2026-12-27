@@ -4,6 +4,7 @@
 import type { Node as PMNode } from '@tiptap/pm/model';
 import {
   EditorState,
+  NodeSelection,
   Plugin,
   PluginKey,
   Selection,
@@ -34,10 +35,11 @@ import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner }
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { autoLink } from './autoLink';
 import { mendCells } from './cellPictures';
+import { fileNodes, onlyNames, placeFiles, placeInCell } from './files';
 import { shapePasted } from './pasteHtml';
 import { outOfCell } from './clipboard';
 import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
-import { lineLooks, waiting } from './view';
+import { fileCards, lineLooks, waiting, type NoteFile, type NoteFileLook } from './view';
 import {
   noteMarks,
   type NoteMark,
@@ -101,6 +103,12 @@ export interface NoteOptions {
    * be told. Pictures that came with them are uploaded. Not called when text is pasted in their place.
    */
   onFilesRejected?: (files: File[]) => void;
+  /** Files pasted or dropped that are no pictures (all files when there is no `uploadImage`). */
+  onFiles?: (files: File[], insert: (files: NoteFile[]) => boolean) => void;
+  /** How a file card looks; called again by `refreshFiles()`. */
+  describeFile?: (file: NoteFile) => NoteFileLook | null | undefined;
+  /** A file card was pressed. */
+  onOpenFile?: (file: NoteFile) => void;
   /** Number of uploads still shown as placeholders (uploading or failed). */
   onPendingUploadsChange?: (count: number) => void;
   uploadLabels?: Partial<UploadLabels>;
@@ -356,6 +364,13 @@ export interface NoteHandle extends BarEditor {
    */
   refreshImages(src?: string): void;
   /**
+   * Inserts file cards below the top-level block holding the cursor, as one undo step. False, with
+   * nothing written, for an empty list, a file without a `src` or a note that cannot be written.
+   */
+  insertFiles(files: readonly NoteFile[]): boolean;
+  /** Ask `describeFile` again for file cards, or only those with `src`. */
+  refreshFiles(src?: string): void;
+  /**
    * Uploads pictures; false when none was accepted. A file without a type counts by the ending of its
    * name. The others go to `onFilesRejected`.
    */
@@ -559,6 +574,52 @@ export function openNote(
     return added;
   }
 
+  /** The top-level block holding `pos`, or right before it, and where that ends. */
+  function blockAt(pos: number): { node: PMNode | null; index: number; end: number } {
+    const $pos = view.state.doc.resolve(pos);
+    return $pos.depth
+      ? { node: $pos.node(1), index: $pos.index(0), end: $pos.after(1) }
+      : { node: $pos.nodeBefore, index: $pos.index(0) - 1, end: pos };
+  }
+
+  /** Below the block holding `pos`, wherever that block is when the place is asked for. */
+  function rememberPlace(pos: number): () => { node: PMNode | null; end: number } | null {
+    const { node, index } = blockAt(pos);
+    // The line of an empty note is only shown: there is nothing to hold on to yet.
+    if (index < 0 || index >= body.length) return () => null;
+    const tied = Y.createRelativePositionFromTypeIndex(body, index + 1, -1);
+    return () => {
+      const at = Y.createAbsolutePositionFromRelativePosition(tied, doc);
+      if (!at || at.type !== body) return null;
+      let end = 0;
+      const count = Math.min(at.index, view.state.doc.childCount);
+      for (let i = 0; i < count; i++) end += view.state.doc.child(i).nodeSize;
+      // Null when the block changed since, or is gone.
+      const now = count > 0 ? view.state.doc.child(count - 1) : null;
+      return { node: now && node?.eq(now) ? now : null, end };
+    };
+  }
+
+  function insertFiles(files: readonly NoteFile[], place?: ReturnType<typeof rememberPlace>) {
+    if (view.isDestroyed || !view.editable) return false;
+    const made = fileNodes(files);
+    if (!made) return false;
+    const { selection } = view.state;
+    const here = blockAt(selection.head);
+    const there = place?.();
+    // A late one leaves the cursor alone once it left that block, or something was typed there.
+    const waited = place && !there ? here.node?.content.size === 0 : true;
+    const follows =
+      !composing() && (there ? there.node !== null && there.end === here.end : waited);
+    endUndoStep(view.state);
+    const tr = view.state.tr;
+    const line = placeFiles(tr, (there ?? here).end, made);
+    if (follows) tr.setSelection(TextSelection.create(tr.doc, line + 1));
+    view.dispatch(tr);
+    endUndoStep(view.state);
+    return true;
+  }
+
   /** Where something is being dropped, which is not where the cursor is. */
   let droppedAt: number | null = null;
 
@@ -568,7 +629,11 @@ export function openNote(
     if (cleaner && !out.includes('data-pm-slice') && hasOfficeMarks(out)) {
       out = cleaner.normalizePastedHtml(out, { schema, policy: 'sanitize' }).html;
     }
-    return shapePasted(out, { keepsImage: isImageSrc, intoCell: intoCell() });
+    return shapePasted(out, {
+      keepsImage: isImageSrc,
+      keepsFile: isNoteImageId,
+      intoCell: intoCell(),
+    });
   }
   /** Whether what is being pasted or dropped goes into a table. */
   function intoCell(): boolean {
@@ -618,25 +683,40 @@ export function openNote(
   }
 
   /**
-   * Files of a paste or drop to take in place of its text: when there is a picture among them, or when
-   * there is nothing else and the host wants to know what it cannot have.
+   * Files of a paste or drop to take in place of what else it carries: when there is a picture among
+   * them, or when there is nothing else and the host wants them, or to know what it cannot have.
    */
   const filesOf = (data: DataTransfer | null): File[] => {
-    if (!options.uploadImage || !data?.files?.length) return [];
+    if (!data?.files?.length || !(options.uploadImage || options.onFiles)) return [];
     const files = [...data.files];
+    const text = data.getData('text/plain');
+    const html = data.getData('text/html');
+    // Copied in a file manager, files come with their names as text.
+    if (options.onFiles && !html && text && onlyNames(text, files)) return files;
     if (sortFiles(files).pictures.length) return files;
-    const alone = !data.getData('text/html') && !data.getData('text/plain');
-    return alone && view.editable && options.onFilesRejected ? files : [];
+    const wanted = options.onFiles || options.onFilesRejected;
+    return !html && !text && view.editable && wanted ? files : [];
   };
+
+  /** Pictures are uploaded; the rest, or everything without an uploader, goes to `onFiles`. */
+  function takeFiles(files: File[], at?: number) {
+    if (!options.onFiles) return void addPhotos(files, at);
+    if (!view.editable) return;
+    const { pictures, others } = sortFiles(files);
+    const rest = options.uploadImage ? others : files;
+    const place = rememberPlace(at ?? view.state.selection.head);
+    if (options.uploadImage && pictures.length) addPhotos(pictures, at);
+    if (rest.length) options.onFiles(rest, (made) => insertFiles(made, place));
+  }
 
   /** A paste or drop is on its way into the note. */
   let transferring = false;
   const startTransfer = (editor: EditorView) => {
-    droppedAt = null;
     endUndoStep(editor.state);
     transferring = true;
-    return false;
   };
+  /** The block being dragged, when it is not the selection. */
+  let dragged: NodeSelection | undefined;
   /** Undo takes back a paste alone: not what was typed right before it or after it. */
   const transferSteps = () =>
     new Plugin({
@@ -651,8 +731,40 @@ export function openNote(
 
   const transfers = new Plugin({
     props: {
-      handlePaste: startTransfer,
-      handleDrop: startTransfer,
+      handlePaste(editor, _event, slice) {
+        droppedAt = null;
+        startTransfer(editor);
+        if (!intoCell()) return false;
+        const { tr } = editor.state;
+        if (!placeInCell(tr, slice)) return false;
+        editor.dispatch(tr.scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
+        return true;
+      },
+      handleDrop(editor, _event, slice, moved) {
+        const at = droppedAt;
+        const cell = intoCell();
+        droppedAt = null;
+        startTransfer(editor);
+        if (at === null || !cell) return false;
+        const { tr } = editor.state;
+        if (moved) {
+          if (dragged) dragged.replace(tr);
+          else tr.deleteSelection();
+        }
+        if (!placeInCell(tr, slice, at)) return false;
+        editor.focus();
+        editor.dispatch(tr.setMeta('uiEvent', 'drop'));
+        return true;
+      },
+      handleKeyDown(editor, event) {
+        const { selection } = editor.state;
+        if (event.key !== 'Enter' || event.isComposing || !options.onOpenFile) return false;
+        if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
+        if (!(selection instanceof NodeSelection) || selection.node.type !== nodes.file)
+          return false;
+        options.onOpenFile({ ...(selection.node.attrs as NoteFile) });
+        return true;
+      },
       handleDOMEvents: {
         paste(editor, event) {
           droppedAt = null;
@@ -660,7 +772,10 @@ export function openNote(
           if (!data) return false;
           const html = data.getData('text/html');
           const text = data.getData('text/plain');
-          const files = text ? [] : filesOf(data);
+          const found = filesOf(data);
+          // Pictures that come with text stay behind, unless the text only names what is copied.
+          const named = options.onFiles && !html && onlyNames(text, found);
+          const files = text && !named ? [] : found;
           if (!files.length && !cleaner && html && hasOfficeMarks(html)) {
             // The cleaner is still loading: paste once it is here.
             event.preventDefault();
@@ -676,11 +791,12 @@ export function openNote(
           // ProseMirror would leave this to the browser. Ending the composition lets it go the usual way.
           event.preventDefault();
           if (editor.composing) endComposition(editor);
-          if (files.length) addPhotos(files);
+          if (files.length) takeFiles(files);
           else clock.set(() => pasteLate(html, text, event), PASTE_SETTLE_MS);
           return true;
         },
         drop(editor, event) {
+          dragged = (editor.dragging as { node?: NodeSelection } | null)?.node;
           const files = filesOf(event.dataTransfer);
           const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
           droppedAt = files.length ? null : (at?.pos ?? null);
@@ -690,7 +806,7 @@ export function openNote(
             editor.dispatch(
               editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at.pos))),
             );
-          addPhotos(files);
+          takeFiles(files, at?.pos);
           return true;
         },
       },
@@ -730,7 +846,14 @@ export function openNote(
       return intoCell() ? own : outOfCell(own);
     },
   };
-  const parts = { images, props };
+  const parts = {
+    images,
+    props,
+    files: {
+      ...(options.describeFile ? { describeFile: options.describeFile } : {}),
+      ...(options.onOpenFile ? { onOpenFile: options.onOpenFile } : {}),
+    },
+  };
   const start = detach(doc);
   const unreadable = inspect(fragmentIn(start, body), links);
   if (!options.readOnly && unreadable.length === 0 && !options.isReadOnly?.()) {
@@ -1008,6 +1131,11 @@ export function openNote(
         if (src === undefined || picture.src() === src) picture.load();
     },
     addPhotos: (files) => addPhotos(files),
+    insertFiles: (files) => insertFiles(files),
+    refreshFiles(src) {
+      for (const card of [...(fileCards.get(view) ?? [])])
+        if (src === undefined || card.src() === src) card.refresh();
+    },
     pendingUploads: () => storage.pendingCount(),
     whenUploadsSettled: () => storage.whenSettled(),
     focusEnd() {

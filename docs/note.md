@@ -41,6 +41,7 @@ const ref = useRef<NoteHandle>(null);
 | `line` | `kind`(`body`·`title`·`heading`·`bullet`·`number`·`check`), `indent`(0–8, 숫자), `checked`(불리언) |
 | `table` / `table_row` / `table_cell`·`table_header` | 칸은 `colspan`·`rowspan`·`colwidth` |
 | `image` | `src`(호스트의 ID), `alt` |
+| `file` | `src`(호스트의 ID), `name`, `type`, `size`(바이트 수의 10진 문자열, 없으면 빈 문자열). 자식이 없습니다 |
 
 칸의 글은 `Y.XmlText` 하나입니다. 칸 안의 사진은 요소가 아니라 그 글 안의 embed `{ image: { src, alt } }`이고(두 값 모두 문자열, 다른 키 없음) 길이 1을 차지합니다. 줄에는 오지 않습니다. 문서에서 사진을 찾는 코드는 `image` 요소와 함께 칸 글의 `toDelta()`에서 문자열이 아닌 조각도 봐야 합니다. `Y.XmlText.toString()`에는 사진이 나오지 않습니다. 편집기의 문서(`view.state.doc`)에서는 `cell_image` 노드입니다. 0.11.0보다 이전 버전은 이런 노트를 읽기 전용으로 엽니다.
 
@@ -77,6 +78,8 @@ interface Remote {
 | `findNext(dir)` | 다음(`1`, 기본)이나 이전(`-1`) 곳을 보여 주고 `{ at, count }`를 돌려줍니다. 끝에서 처음으로 돕니다. 커서와 초점은 그대로입니다. 지금 곳의 색은 `--rcm-note-found-current` |
 | `addPhotos(files)`, `pendingUploads()`, `whenUploadsSettled()` | 사진 |
 | `refreshImages(src?)` | 기기에 없던 사진이 도착했을 때. 아직 보이지 않는 사진만 다시 불러오고, `src`를 주면 그 사진만 불러옵니다. 문서, 커서, 조합은 건드리지 않습니다 |
+| `insertFiles(files)` | 커서가 있는 최상위 블록 아래에 파일 카드들을 순서대로 넣고, 다음 블록이 줄이 아니면 줄 하나를 더합니다. 한 번의 실행 취소 단계입니다. 조합 중에는 선택을 옮기지 않습니다. 빈 목록·읽기 전용·닫힌 노트이거나 `src`가 없는 파일이 하나라도 있으면 `false`를 돌려주고 아무것도 쓰지 않습니다 |
+| `refreshFiles(src?)` | `describeFile`을 다시 물어 카드 모양을 갱신합니다. `src`를 주면 그 카드만 갱신합니다. 문서에는 쓰지 않습니다 |
 | `imageSources()` | 노트의 사진 `src` 목록(표 칸 안 포함) |
 | `selectionRange()`, `setMarks(marks)`, `showMark(id)` | 글의 자리와 표시. 아래 "댓글 자리" |
 | `focusEnd()`, `destroy()` | |
@@ -89,7 +92,10 @@ interface Remote {
 | `isReadOnly()` | 원격 적용 뒤마다 묻습니다 |
 | `resolveAsset(src)` | 사진 주소. 주면 **모든** `src`가 여기를 거치고, 없으면 `null`·`undefined`를 돌려주고 나중에 `refreshImages()` |
 | `uploadImage(file, ctx)` | 고르기·붙여넣기·끌어다 놓기. 커서가 표 칸에 있으면 사진이 그 자리에, 줄에 있으면 그 줄 아래에 들어갑니다. 없으면 파일을 무시합니다(data 주소가 노트에 들어가지 않게). `file.type`은 늘 `image/`로 시작합니다. 기기가 종류를 알려 주지 않은 파일(빈 값, `application/octet-stream`. 예: Windows의 HEIC)은 이름의 확장자로 사진인지 보고, 그 종류를 붙여 넘깁니다 |
-| `onFilesRejected(files)` | 고르기·붙여넣기·끌어다 놓기로 들어온 파일 중 사진이 아니어서 받지 않은 것. 함께 온 사진은 올라갑니다. 글과 함께 붙여 넣어 글만 들어갈 때와 `uploadImage`가 없을 때는 부르지 않습니다. 주면 사진이 아닌 파일을 노트에 끌어다 놓아도 브라우저가 그 파일을 열지 않습니다 |
+| `onFilesRejected(files)` | 고르기·붙여넣기·끌어다 놓기로 들어온 파일 중 사진이 아니어서 받지 않은 것. 함께 온 사진은 올라갑니다. 글과 함께 붙여 넣어 글만 들어갈 때와 `uploadImage`가 없을 때는 부르지 않습니다. 주면 사진이 아닌 파일을 노트에 끌어다 놓아도 브라우저가 그 파일을 열지 않습니다. `onFiles`가 있으면 붙여넣기·끌어다 놓기에서는 부르지 않습니다 |
+| `onFiles(files, insert)` | 붙여넣거나 끌어다 놓은 파일 중 사진이 아닌 것(`uploadImage`가 없으면 사진도 포함). `insert(files)`는 나중에 불러도 떨어뜨린 블록 아래에 넣습니다. 그사이 그 블록이 지워졌으면 있던 자리에 넣고, 그사이 글을 썼으면 커서를 옮기지 않습니다. Finder에서 복사한 파일은 이름이 `text/plain`으로 함께 오는데, 그 경우 파일만 받고 글은 버립니다. `addPhotos`로 들어온 파일은 여기로 가지 않고 `onFilesRejected`로 갑니다 |
+| `describeFile(file)` | 파일 카드의 모양: `icon`, `detail`, `progress`(0–1), `state: 'missing'`. 없으면 기본 아이콘과 `size`를 B·KB·MB·GB로 보여줍니다. `detail`은 카드 너비의 35%까지 보이고 나머지는 줄임표가 됩니다. `refreshFiles()`로 다시 물어봅니다 |
+| `onOpenFile(file)` | 파일 카드를 누르거나 선택한 카드에서 Enter를 눌렀을 때. 읽기 전용 노트에서도 됩니다. 주면 카드가 `role="button"`이 되고 읽기 전용에서는 Tab으로 닿습니다 |
 | `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
 | `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |

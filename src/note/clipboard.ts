@@ -67,6 +67,10 @@ export const clipboardSerializer: DOMSerializer = new ListSerializer(plain.nodes
 const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|PRE|TABLE)$/;
 const isList = (node: Node): boolean => node.nodeName === 'UL' || node.nodeName === 'OL';
 
+/** A file block as `toDOM` writes it, which stays whole. */
+export const isFileCard = (node: Node | null | undefined): node is HTMLElement =>
+  node?.nodeType === 1 && (node as HTMLElement).hasAttribute('data-note-file');
+
 function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
   const page = list.ownerDocument;
   for (const item of [...list.children] as HTMLElement[]) {
@@ -96,6 +100,11 @@ function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
     const nested: HTMLElement[] = [];
     let inline: Node[] | null = null;
     for (const child of [...item.childNodes]) {
+      if (isFileCard(child)) {
+        groups.push([child]);
+        inline = null;
+        continue;
+      }
       if (isList(child)) nested.push(child as HTMLElement);
       else if (BLOCK.test(child.nodeName)) {
         const group = [...child.childNodes];
@@ -106,9 +115,14 @@ function flattenList(list: HTMLElement, depth: number, out: HTMLElement[]) {
       if (isList(child) || BLOCK.test(child.nodeName)) inline = null;
     }
     if (groups.length === 0) groups.push([]);
+    const first = groups.findIndex(([node]) => !isFileCard(node));
     groups.forEach((group, i) => {
+      if (isFileCard(group[0])) {
+        out.push(group[0]);
+        return;
+      }
       const line = page.createElement('div');
-      const own = i === 0 ? attrs : { ...attrs, kind: 'body' as const, checked: false };
+      const own = i === first ? attrs : { ...attrs, kind: 'body' as const, checked: false };
       for (const [name, value] of Object.entries(lineDataset(own))) line.setAttribute(name, value);
       if (spaced.has(group)) line.style.whiteSpace = 'pre';
       line.append(...group);

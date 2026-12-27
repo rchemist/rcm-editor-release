@@ -30,6 +30,11 @@ declare global {
       rejected: string[];
       /** `&slow`: ends the last upload. */
       finish?: () => void;
+      /** `?blocks`: files handed to `onFiles`, and the last `insert` callback. */
+      blockFiles?: { name: string; type: string }[];
+      blockInsert?: (files: { src: string; name: string; type: string; size: string }[]) => boolean;
+      /** `?blocks`: srcs passed to `onOpenFile`. */
+      opened?: string[];
     };
   }
 }
@@ -57,6 +62,8 @@ const hook = (note: NoteHandle | null) => {
     xml: () => body.toString(),
     uploaded: [],
     rejected: [],
+    blockFiles: [],
+    opened: [],
   };
 };
 
@@ -112,6 +119,25 @@ const WithFiles = () => (
   />
 );
 
+/** `?blocks`: file cards handed to the host, described and opened by it. */
+const WithBlocks = () => (
+  <NoteEditor
+    body={body}
+    onNote={hook}
+    onFiles={(files, insert) => {
+      const hook = window.__rcmNote!;
+      hook.blockFiles = files.map((f) => ({ name: f.name, type: f.type }));
+      hook.blockInsert = insert;
+    }}
+    describeFile={(file) =>
+      file.src === 'missing1'
+        ? { state: 'missing' }
+        : { detail: `host ${file.name}`, progress: 0.5 }
+    }
+    onOpenFile={(file) => void window.__rcmNote!.opened!.push(file.src)}
+  />
+);
+
 /** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
 function WithHeader() {
   const [header, setHeader] = useState<HTMLElement | null>(null);
@@ -145,7 +171,9 @@ if (query.has('readonly')) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {query.has('comments') ? (
+    {query.has('blocks') ? (
+      <WithBlocks />
+    ) : query.has('comments') ? (
       <WithComments />
     ) : query.has('files') ? (
       <WithFiles />

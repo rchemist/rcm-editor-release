@@ -1,10 +1,10 @@
 // Pasted HTML in the shape of a note: every line a block of its own, every table cell one line.
-import { flattenListsIn } from './clipboard';
+import { flattenListsIn, isFileCard } from './clipboard';
 
 const LINES = 'p, h1, h2, h3, h4, h5, h6, [data-line]';
 const BLOCKS =
   'address, article, aside, blockquote, caption, dd, details, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, img, li, main, nav, ol, p, pre, section, summary, table, tbody, td, tfoot, th, thead, tr, ul';
-const HAS_WORK = /<(?:ul|ol|img|br|pre|table)\b|white-space/i;
+const HAS_WORK = /<(?:ul|ol|img|br|pre|table)\b|white-space|data-note-file/i;
 const BARE_CELLS = /^(?:\s|<meta[^>]*>|<!--[^>]*-->)*<(?:tr|t[dh]|tbody|thead|tfoot)\b/i;
 const SPACE = /white-space(?:-collapse)?:\s*(?:(pre|break-spaces)|normal|nowrap|collapse)/i;
 
@@ -51,7 +51,8 @@ function joinLines(root: HTMLElement): number {
   };
   for (const br of root.querySelectorAll('br')) br.replaceWith(gap());
   for (const block of [...root.querySelectorAll(BLOCKS)].reverse())
-    if (block.nodeName !== 'IMG') block.replaceWith(gap(), ...block.childNodes, gap());
+    if (block.nodeName !== 'IMG' && !isFileCard(block))
+      block.replaceWith(gap(), ...block.childNodes, gap());
   let joined = 0;
   let last = '';
   let open: Text | undefined;
@@ -166,12 +167,17 @@ function splitLines(root: HTMLElement) {
 export interface PasteTarget {
   /** Pictures that stay. */
   keepsImage(src: string): boolean;
+  /** File cards that stay. The name of another stays as text. */
+  keepsFile(src: string): boolean;
   /** Into a table cell, which holds one line of text and pictures. */
   intoCell: boolean;
 }
 
 /** Lists, line breaks and tables of other apps as lines and plain cells; no pictures from elsewhere. */
-export function shapePasted(html: string, { keepsImage, intoCell }: PasteTarget): string {
+export function shapePasted(
+  html: string,
+  { keepsImage, keepsFile, intoCell }: PasteTarget,
+): string {
   if (!intoCell && !HAS_WORK.test(html)) return html;
   // On their own, rows and cells would be dropped by the parser.
   const source = BARE_CELLS.test(html) ? `<table>${html}</table>` : html;
@@ -179,6 +185,13 @@ export function shapePasted(html: string, { keepsImage, intoCell }: PasteTarget)
   for (const br of body.querySelectorAll('br.Apple-interchange-newline')) br.remove();
   for (const img of body.querySelectorAll('img'))
     if (!keepsImage(img.getAttribute('src') ?? '')) img.remove();
+  for (const card of [...body.querySelectorAll('[data-note-file]')]) {
+    if (keepsFile(card.getAttribute('data-src') ?? '')) continue;
+    const name = card.getAttribute('data-name') ?? card.textContent ?? '';
+    const line = body.ownerDocument.createElement('p');
+    line.textContent = name;
+    card.replaceWith(line);
+  }
   breakLines(body);
   const reshaped = flattenTables(body);
   const table = body.querySelector('table');

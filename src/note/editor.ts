@@ -24,7 +24,15 @@ import { writeAround } from './cellPictures';
 import { clipboardSerializer, parseText } from './clipboard';
 import { editingKeymap, typingShortcut } from './commands';
 import { nodes, schema } from './schema';
-import { imageView, lineLooks, lineView, tableView, type ImageSource } from './view';
+import {
+  fileView,
+  imageView,
+  lineLooks,
+  lineView,
+  tableView,
+  type FileSource,
+  type ImageSource,
+} from './view';
 
 const TEXT_HOLDERS = ['line', 'table_cell', 'table_header'];
 
@@ -151,10 +159,11 @@ const neverEmpty = () =>
     },
   });
 
-function editorProps(images: ImageSource): Partial<DirectEditorProps> {
+function editorProps(images: ImageSource, files: FileSource = {}): Partial<DirectEditorProps> {
   return {
     nodeViews: {
       line: lineView,
+      file: fileView(files),
       image: imageView(images),
       cell_image: imageView(images),
       table: tableView,
@@ -166,7 +175,10 @@ function editorProps(images: ImageSource): Partial<DirectEditorProps> {
     },
     clipboardSerializer,
     clipboardTextParser: parseText,
-    clipboardTextSerializer: (slice) => slice.content.textBetween(0, slice.content.size, '\n'),
+    clipboardTextSerializer: (slice) =>
+      slice.content.textBetween(0, slice.content.size, '\n', (leaf) =>
+        leaf.type === nodes.file ? (leaf.attrs.name as string) : '',
+      ),
   };
 }
 
@@ -238,6 +250,7 @@ export interface EditorParts {
   /** Placed after the Y.Doc binding, so their views see it up to date. */
   after?: Plugin[];
   images: ImageSource;
+  files?: FileSource;
 }
 
 export function createEditor(
@@ -265,5 +278,9 @@ export function createEditor(
     ],
   });
   selectOnlyWhatStands(state, body.doc!);
-  return new EditorView(mount, { ...editorProps(parts.images), ...parts.props, state });
+  return new EditorView(mount, {
+    ...editorProps(parts.images, parts.files),
+    ...parts.props,
+    state,
+  });
 }

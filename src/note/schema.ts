@@ -77,6 +77,40 @@ export const schema = new Schema({
         ['div', { 'data-content': '' }, 0],
       ],
     },
+    file: {
+      group: 'block',
+      atom: true,
+      draggable: true,
+      selectable: true,
+      attrs: {
+        src: {},
+        name: { default: '' },
+        type: { default: '' },
+        size: { default: '' },
+      },
+      parseDOM: [
+        {
+          tag: 'div[data-note-file][data-src]',
+          getAttrs: (dom) => ({
+            src: dom.getAttribute('data-src'),
+            name: dom.getAttribute('data-name') ?? '',
+            type: dom.getAttribute('data-type') ?? '',
+            size: dom.getAttribute('data-size') ?? '',
+          }),
+        },
+      ],
+      toDOM: (node) => [
+        'div',
+        {
+          'data-note-file': '',
+          'data-src': node.attrs.src as string,
+          'data-name': node.attrs.name as string,
+          'data-type': node.attrs.type as string,
+          'data-size': node.attrs.size as string,
+        },
+        node.attrs.name as string,
+      ],
+    },
     image: {
       group: 'block',
       atom: true,
@@ -165,6 +199,6 @@ export const isCell = (node: PMNode) =>
   node.type === schema.nodes.table_cell || node.type === schema.nodes.table_header;
 
 export const nodes = schema.nodes as Record<
-  'line' | 'image' | 'cell_image' | 'table' | 'table_row' | 'table_cell' | 'table_header',
+  'line' | 'file' | 'image' | 'cell_image' | 'table' | 'table_row' | 'table_cell' | 'table_header',
   NodeType
 >;

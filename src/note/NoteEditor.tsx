@@ -205,6 +205,15 @@ export const NoteEditor = forwardRef(function NoteEditor(
       ...(first.onFilesRejected
         ? { onFilesRejected: (files) => latest.current.onFilesRejected?.(files) }
         : {}),
+      ...(first.onFiles
+        ? {
+            onFiles: (files, insert) => latest.current.onFiles?.(files, insert),
+          }
+        : {}),
+      ...(first.describeFile
+        ? { describeFile: (file) => latest.current.describeFile?.(file) }
+        : {}),
+      ...(first.onOpenFile ? { onOpenFile: (file) => latest.current.onOpenFile?.(file) } : {}),
       onUploadError: (error, file) => latest.current.onUploadError?.(error, file),
       onPendingUploadsChange: (count) => latest.current.onPendingUploadsChange?.(count),
       onImage: (src) => latest.current.onImage?.(src),
