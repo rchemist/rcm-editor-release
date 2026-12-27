@@ -157,6 +157,43 @@ test('pastes while composing and keeps the lines', async ({ page, context }) => 
   expect(await lines(page)).toEqual(['한붙인 첫 줄', '둘째 줄가나다라']);
 });
 
+/** What the page is told when another screen covers it, and when it is back. */
+const cover = (page: Page, state: 'hidden' | 'visible') =>
+  page.evaluate((to) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => to });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+
+test('keeps the syllable being composed when another screen covers the page', async ({ page }) => {
+  const session = await open(page);
+  await page.keyboard.type('앞뒤');
+  await page.keyboard.press('ArrowLeft');
+  await compose(session, 'ㅎ');
+  await compose(session, '하');
+  await cover(page, 'hidden');
+  await cover(page, 'visible');
+  await expect(page.locator('.rcm-note .ProseMirror')).toBeFocused();
+  expect(await lines(page)).toEqual(['앞하뒤']);
+  // The next key starts a syllable of its own.
+  await hangul(page, session, GANADARA);
+  expect(await lines(page)).toEqual(['앞하가나다라뒤']);
+});
+
+test('leaves the field alone when it is covered without a composition', async ({ page }) => {
+  const session = await open(page);
+  await hangul(page, session, HANGEUL);
+  await page.evaluate(() => {
+    (window as unknown as { __blurs: number }).__blurs = 0;
+    document
+      .querySelector('.rcm-note .ProseMirror')!
+      .addEventListener('blur', () => ((window as unknown as { __blurs: number }).__blurs += 1));
+  });
+  await cover(page, 'hidden');
+  await cover(page, 'visible');
+  expect(await page.evaluate(() => (window as unknown as { __blurs: number }).__blurs)).toBe(0);
+  expect(await lines(page)).toEqual(['한글']);
+});
+
 test('opens a menu above the keyboard bar without leaving the note', async ({ browser }) => {
   const context = await browser.newContext({ ...devices['Pixel 7'] });
   const page = await context.newPage();

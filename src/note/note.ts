@@ -1078,6 +1078,18 @@ export function openNote(
   ];
   for (const type of watched) view.dom.addEventListener(type, watch, true);
 
+  /**
+   * Another screen over the page (a file picker) takes the keyboard without ending the composition,
+   * and on Android the next key then replaces the syllable.
+   */
+  const page = view.dom.ownerDocument;
+  const covered = () => {
+    if (page.visibilityState !== 'hidden' || !view.hasFocus() || !composing()) return;
+    readKeyboard();
+    endComposition(view);
+  };
+  page.addEventListener('visibilitychange', covered);
+
   const unsubscribe = options.remote?.subscribe?.(remoteArrived);
   // Something may have arrived before the note was opened.
   if (options.remote?.peek()) remoteArrived();
@@ -1152,6 +1164,7 @@ export function openNote(
       // The document is the host's: it keeps its own client id.
       order.applied();
       for (const type of watched) view.dom.removeEventListener(type, watch, true);
+      page.removeEventListener('visibilitychange', covered);
       destroyUploads(storage);
       clock.clear(cleanerTimer);
       clock.clear(linkTimer);
