@@ -219,11 +219,12 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A space where the two parts meet is kept. */
+  white-space: pre;
 }
 .rcm-note .file__tail {
   flex: none;
-  white-space: nowrap;
+  white-space: pre;
 }
 /* The host's words, of any length: they never push the name out. */
 .rcm-note .file__detail {
@@ -254,6 +255,10 @@
   outline: 2px solid var(--rcm-editor-color-accent);
   outline-offset: 2px;
 }
+.rcm-note .picture-view {
+  margin: 0.5rem 0;
+}
+.rcm-note .picture-view.ProseMirror-selectednode,
 .rcm-note .photo.ProseMirror-selectednode {
   outline: 2px solid var(--rcm-editor-color-accent);
   outline-offset: 2px;

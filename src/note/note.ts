@@ -39,7 +39,18 @@ import { fileNodes, onlyNames, placeFiles, placeInCell } from './files';
 import { shapePasted } from './pasteHtml';
 import { outOfCell } from './clipboard';
 import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
-import { fileCards, lineLooks, waiting, type NoteFile, type NoteFileLook } from './view';
+import {
+  fileCards,
+  inPictureView,
+  lineLooks,
+  pictureBlocks,
+  waiting,
+  type NoteFile,
+  type NoteFileLook,
+  type PictureView,
+  type PictureSource,
+  type PictureViewContext,
+} from './view';
 import {
   noteMarks,
   type NoteMark,
@@ -109,6 +120,13 @@ export interface NoteOptions {
   describeFile?: (file: NoteFile) => NoteFileLook | null | undefined;
   /** A file card was pressed. */
   onOpenFile?: (file: NoteFile) => void;
+  /**
+   * Draw a picture between the lines yourself, such as a strip to write on by hand; null leaves it a
+   * photo. Not asked for pictures in table cells. Everything that happens inside is yours, except what is
+   * dropped there. Give each block its own `dom`: a copied block names the same `src`. Do not write
+   * into the note while a pointer is down in it.
+   */
+  pictureView?: (src: string, at: PictureViewContext) => PictureView | null;
   /** Number of uploads still shown as placeholders (uploading or failed). */
   onPendingUploadsChange?: (count: number) => void;
   uploadLabels?: Partial<UploadLabels>;
@@ -334,7 +352,10 @@ export interface NoteHandle extends BarEditor {
   /** A change from another device, as a Yjs update (without a `remote`). */
   receive(update: Uint8Array): void;
   remoteArrived(): void;
-  /** Apply what is held now, e.g. before the note is closed. Not while composing. */
+  /**
+   * Apply what is held now, e.g. before the note is closed. Not while composing, nor while a pointer is
+   * down in a `pictureView`.
+   */
   flush(): void;
   /** Mark the words of a search and bring the first into view. No words end the search. */
   find(words: readonly string[]): NoteMatch;
@@ -363,6 +384,11 @@ export interface NoteHandle extends BarEditor {
    * the one named `src`. Pictures that are shown stay as they are.
    */
   refreshImages(src?: string): void;
+  /**
+   * Ask again which pictures the host draws, or only for those named `src`: a view is offered its
+   * picture (`update`), a photo goes to `pictureView`.
+   */
+  refreshPictureViews(src?: string): void;
   /**
    * Inserts file cards below the top-level block holding the cursor, as one undo step. False, with
    * nothing written, for an empty list, a file without a `src` or a note that cannot be written.
@@ -410,6 +436,10 @@ export function openNote(
   let composition = false;
   let lastInput = -Infinity;
   let heldSince = 0;
+  /** Pointers down in what the host draws: nothing may move under them. */
+  const pressed = new Set<number>();
+  /** A locked note has changed under such a pointer. */
+  let stale = false;
   let timer: unknown;
   let view: EditorView;
   let cleaner: Cleaner | undefined;
@@ -671,9 +701,15 @@ export function openNote(
     });
     view.setProps({ editable: () => false });
     view.updateState(state);
+    followEditable();
     marks.settle(false);
     options.onState?.();
     options.onReadOnly?.(problems);
+  }
+
+  /** The views of the host's are not told by ProseMirror. */
+  function followEditable() {
+    for (const block of pictureBlocks.get(view) ?? []) block.followEditable();
   }
 
   /** End a composition the way a tap elsewhere would, keeping focus and keyboard. */
@@ -758,10 +794,14 @@ export function openNote(
       },
       handleKeyDown(editor, event) {
         const { selection } = editor.state;
-        if (event.key !== 'Enter' || event.isComposing || !options.onOpenFile) return false;
+        if (event.key !== 'Enter' || event.isComposing) return false;
         if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
-        if (!(selection instanceof NodeSelection) || selection.node.type !== nodes.file)
-          return false;
+        if (!(selection instanceof NodeSelection)) return false;
+        if (selection.node.type === nodes.image) {
+          const dom = editor.nodeDOM(selection.from);
+          return [...(pictureBlocks.get(editor) ?? [])].some((b) => b.dom === dom && b.open());
+        }
+        if (selection.node.type !== nodes.file || !options.onOpenFile) return false;
         options.onOpenFile({ ...(selection.node.attrs as NoteFile) });
         return true;
       },
@@ -799,6 +839,9 @@ export function openNote(
           dragged = (editor.dragging as { node?: NodeSelection } | null)?.node;
           const files = filesOf(event.dataTransfer);
           const at = editor.posAtCoords({ left: event.clientX, top: event.clientY });
+          // Below what the host draws, wherever on it.
+          if (at && at.inside >= 0 && inPictureView(event.target))
+            at.pos = at.inside + editor.state.doc.nodeAt(at.inside)!.nodeSize;
           droppedAt = files.length ? null : (at?.pos ?? null);
           if (!files.length) return false;
           event.preventDefault();
@@ -854,12 +897,26 @@ export function openNote(
       ...(options.onOpenFile ? { onOpenFile: options.onOpenFile } : {}),
     },
   };
+  const pictures: PictureSource = {
+    ...(options.pictureView ? { pictureView: options.pictureView } : {}),
+    onPointerDown(id) {
+      pressed.add(id);
+      schedule();
+    },
+    onPointersLost: (ids) => lift(ids),
+    remove(pos) {
+      endUndoStep(view.state);
+      view.dispatch(view.state.tr.delete(pos, pos + view.state.doc.nodeAt(pos)!.nodeSize));
+      endUndoStep(view.state);
+    },
+  };
   const start = detach(doc);
   const unreadable = inspect(fragmentIn(start, body), links);
   if (!options.readOnly && unreadable.length === 0 && !options.isReadOnly?.()) {
     mend();
     view = createEditor(mount, body, {
       ...parts,
+      pictures,
       plugins: [transfers, finder()],
       after: [
         marks.plugin,
@@ -873,7 +930,7 @@ export function openNote(
     shown = new Set(sources());
   } else {
     // Bound to a throwaway document first, then locked: the real one is never handed over.
-    view = createEditor(mount, new Y.Doc().getXmlFragment('body'), parts);
+    view = createEditor(mount, new Y.Doc().getXmlFragment('body'), { ...parts, pictures });
     lock(unreadable, start);
   }
 
@@ -1023,7 +1080,7 @@ export function openNote(
   function schedule() {
     clock.clear(timer);
     timer = undefined;
-    if (!held || readOnly) return;
+    if (!held || readOnly || pressed.size) return;
     if (composition) {
       timer = clock.set(applyUnderComposition, Math.max(lastInput + REST_MS - clock.now(), 0));
       return;
@@ -1044,12 +1101,13 @@ export function openNote(
     held += 1;
     const copy = remote.peek();
     if (!copy) return;
-    if (readOnly) return lock(readOnly, copy);
+    if (readOnly) return pressed.size ? void (stale = true) : lock(readOnly, copy);
     if (touchesCursorLine(copy)) order.waiting(copy);
     schedule();
   }
 
   const watch = (event: Event) => {
+    if (inPictureView(event.target)) return;
     if (event.type === 'blur') composition = false;
     else {
       lastInput = clock.now();
@@ -1090,6 +1148,28 @@ export function openNote(
   };
   page.addEventListener('visibilitychange', covered);
 
+  function lift(ids: Iterable<number>) {
+    const before = pressed.size;
+    for (const id of [...ids]) pressed.delete(id);
+    if (!before || pressed.size) return;
+    lastInput = clock.now();
+    if (stale && readOnly) {
+      stale = false;
+      const copy = remote.peek();
+      // Not at once: this can come while the view is being updated.
+      if (copy) timer = clock.set(() => readOnly && lock(readOnly, copy), 0);
+    } else schedule();
+  }
+  const released = (event: PointerEvent) => lift([event.pointerId]);
+  // Under another screen a pointer can be lifted unseen.
+  const hidden = () => page.visibilityState === 'hidden' && lift(pressed);
+  const screen = page.defaultView!;
+  if (options.pictureView) {
+    screen.addEventListener('pointerup', released, true);
+    screen.addEventListener('pointercancel', released, true);
+    page.addEventListener('visibilitychange', hidden);
+  }
+
   const unsubscribe = options.remote?.subscribe?.(remoteArrived);
   // Something may have arrived before the note was opened.
   if (options.remote?.peek()) remoteArrived();
@@ -1117,7 +1197,7 @@ export function openNote(
     },
     remoteArrived,
     flush() {
-      if (!composing()) apply();
+      if (!composing() && !pressed.size) apply();
     },
     find(words: readonly string[]) {
       const lower = words.map((w) => w.toLocaleLowerCase()).filter(Boolean);
@@ -1142,6 +1222,10 @@ export function openNote(
       for (const picture of [...(waiting.get(view) ?? [])])
         if (src === undefined || picture.src() === src) picture.load();
     },
+    refreshPictureViews(src) {
+      for (const block of [...(pictureBlocks.get(view) ?? [])])
+        if (src === undefined || block.src() === src) block.refresh();
+    },
     addPhotos: (files) => addPhotos(files),
     insertFiles: (files) => insertFiles(files),
     refreshFiles(src) {
@@ -1165,6 +1249,9 @@ export function openNote(
       order.applied();
       for (const type of watched) view.dom.removeEventListener(type, watch, true);
       page.removeEventListener('visibilitychange', covered);
+      screen.removeEventListener('pointerup', released, true);
+      screen.removeEventListener('pointercancel', released, true);
+      page.removeEventListener('visibilitychange', hidden);
       destroyUploads(storage);
       clock.clear(cleanerTimer);
       clock.clear(linkTimer);

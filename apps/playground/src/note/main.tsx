@@ -9,6 +9,8 @@ import {
   type NoteHandle,
   type NoteMark,
   type NoteSelectionItem,
+  type PictureView,
+  type PictureViewContext,
 } from '@rchemist/editor/note';
 import '../../../../src/styles/tokens.css';
 import '../../../../src/styles/upload.css';
@@ -35,6 +37,9 @@ declare global {
       blockInsert?: (files: { src: string; name: string; type: string; size: string }[]) => boolean;
       /** `?blocks`: srcs passed to `onOpenFile`. */
       opened?: string[];
+      /** `?pictures`: what the views of the host's were told, and the last context given. */
+      strips?: string[];
+      strip?: PictureViewContext;
     };
   }
 }
@@ -138,6 +143,44 @@ const WithBlocks = () => (
   />
 );
 
+/** `?pictures`: the host draws every picture named `strip...`: a sheet to write on, and a field. */
+function strip(src: string, at: PictureViewContext): PictureView | null {
+  if (!src.startsWith('strip')) return null;
+  const { strips = [] } = window.__rcmNote ?? {};
+  if (window.__rcmNote) window.__rcmNote.strip = at;
+  const dom = document.createElement('div');
+  const sheet = document.createElement('canvas');
+  sheet.dataset.testid = 'sheet';
+  sheet.tabIndex = -1;
+  sheet.style.cssText = 'display:block;width:100%;height:120px;touch-action:none;background:#eee';
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
+    sheet.addEventListener(type, () => strips.push(type));
+  sheet.addEventListener('pointerdown', () => sheet.focus({ preventScroll: true }));
+  const field = document.createElement('input');
+  field.dataset.testid = 'field';
+  dom.append(sheet, field);
+  const paper = src.split('/')[0];
+  return {
+    dom,
+    update: (next) => next.split('/')[0] === paper,
+    open: () => void strips.push(`open ${src}`),
+    setReadOnly: (on) => void strips.push(`readOnly ${on}`),
+    destroy: () => void strips.push('destroy'),
+  };
+}
+const WithPictures = () => (
+  <NoteEditor
+    body={body}
+    onNote={(note) => {
+      hook(note);
+      if (note) window.__rcmNote!.strips = [];
+    }}
+    pictureView={strip}
+    uploadImage={async () => 'photo1'}
+    resolveAsset={() => PICTURE}
+  />
+);
+
 /** `?header`: the toolbar in the app's own header, whose blur moves the origin of fixed boxes. */
 function WithHeader() {
   const [header, setHeader] = useState<HTMLElement | null>(null);
@@ -171,7 +214,9 @@ if (query.has('readonly')) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {query.has('blocks') ? (
+    {query.has('pictures') ? (
+      <WithPictures />
+    ) : query.has('blocks') ? (
       <WithBlocks />
     ) : query.has('comments') ? (
       <WithComments />

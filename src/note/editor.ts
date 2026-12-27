@@ -32,6 +32,7 @@ import {
   tableView,
   type FileSource,
   type ImageSource,
+  type PictureSource,
 } from './view';
 
 const TEXT_HOLDERS = ['line', 'table_cell', 'table_header'];
@@ -159,12 +160,12 @@ const neverEmpty = () =>
     },
   });
 
-function editorProps(images: ImageSource, files: FileSource = {}): Partial<DirectEditorProps> {
+function editorProps({ images, files = {}, pictures }: EditorParts): Partial<DirectEditorProps> {
   return {
     nodeViews: {
       line: lineView,
       file: fileView(files),
-      image: imageView(images),
+      image: imageView(images, pictures),
       cell_image: imageView(images),
       table: tableView,
     },
@@ -251,6 +252,7 @@ export interface EditorParts {
   after?: Plugin[];
   images: ImageSource;
   files?: FileSource;
+  pictures?: PictureSource;
 }
 
 export function createEditor(
@@ -279,7 +281,7 @@ export function createEditor(
   });
   selectOnlyWhatStands(state, body.doc!);
   return new EditorView(mount, {
-    ...editorProps(parts.images, parts.files),
+    ...editorProps(parts),
     ...parts.props,
     state,
   });

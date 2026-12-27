@@ -3,7 +3,7 @@ export { NoteEditor } from './NoteEditor';
 export type { NoteEditorProps, NoteSelectionItem } from './NoteEditor';
 export { openNote, MAX_HOLD_MS, PASTE_SETTLE_MS, QUIET_MS, REST_MS } from './note';
 export type { Clock, NoteHandle, NoteMatch, NoteOptions, Remote } from './note';
-export type { NoteFile, NoteFileLook } from './view';
+export type { NoteFile, NoteFileLook, PictureView, PictureViewContext } from './view';
 export type {
   NoteMark,
   NoteMarkChange,

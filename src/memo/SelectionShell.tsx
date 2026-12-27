@@ -62,9 +62,12 @@ export function useEditorFocus(
 
   useEffect(() => {
     if (!dom) return;
+    // What a note's host draws in it has a focus of its own.
     const within = (node: EventTarget | null) =>
-      node instanceof Node && !!(dom.contains(node) || rootRef.current?.contains(node));
-    const onIn = () => setFocused(true);
+      node instanceof Node &&
+      !!(dom.contains(node) || rootRef.current?.contains(node)) &&
+      !(node instanceof Element && node.closest('.picture-view'));
+    const onIn = (event: globalThis.FocusEvent) => setFocused(within(event.target));
     const onOut = (event: globalThis.FocusEvent) => setFocused(within(event.relatedTarget));
     setFocused(within(dom.ownerDocument.activeElement));
     dom.addEventListener('focusin', onIn);

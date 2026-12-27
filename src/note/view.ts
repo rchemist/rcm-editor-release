@@ -1,6 +1,6 @@
 // The look of lines. What depends on neighbouring lines (title, numbering) arrives as decorations.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { Plugin } from '@tiptap/pm/state';
+import { NodeSelection, Plugin } from '@tiptap/pm/state';
 import {
   Decoration,
   DecorationSet,
@@ -365,9 +365,92 @@ interface WaitingPicture {
 
 const named = (src: unknown): src is string => typeof src === 'string' && src !== '';
 
+/** What the host draws in place of a picture. */
+export interface PictureView {
+  /** Put inside an element of the editor's, which shows the selection. */
+  dom: HTMLElement;
+  /**
+   * The block names another picture. True only when it is still the same thing to the host: the editor
+   * also offers the pictures of neighbouring blocks when blocks come and go.
+   */
+  update(src: string): boolean;
+  /** Enter on the selected block. */
+  open?(): void;
+  /** The note stopped being writable, or is writable again. */
+  setReadOnly(on: boolean): void;
+  /** Can come after another view was asked for, which may have been given the same `dom`. */
+  destroy(): void;
+}
+
+export interface PictureViewContext {
+  readOnly: boolean;
+  /** Select the block, as a press on a photo does. */
+  select(): void;
+  /** Delete the block, as one undo step. Nothing in a note that cannot be written. */
+  remove(): void;
+}
+
+export interface PictureSource {
+  pictureView?: (src: string, at: PictureViewContext) => PictureView | null;
+  /** A pointer went down inside a view of the host's. */
+  onPointerDown?: (id: number) => void;
+  /** What these pointers were down in is gone, and their end may not be told. */
+  onPointersLost?: (ids: Iterable<number>) => void;
+  /** Delete the block at `pos`. */
+  remove?: (pos: number) => void;
+}
+
+interface PictureBlock {
+  readonly dom: HTMLElement;
+  src(): string;
+  refresh(): void;
+  /** False when the host does not draw it, or has nothing to open. */
+  open(): boolean;
+  followEditable(): void;
+}
+
+/** The top-level pictures on screen, when the host may draw them. */
+export const pictureBlocks = new WeakMap<EditorView, Set<PictureBlock>>();
+
+/** Whether an event or a focus belongs to what the host draws. */
+export const inPictureView = (target: EventTarget | null): boolean =>
+  Boolean((target as Element | null)?.closest?.('.picture-view'));
+
+/**
+ * Keeps the text in view where it is when `dom` grows or shrinks above it. Only when all of it is above:
+ * one that is seen may be under a pen. Browsers with scroll anchoring do this themselves.
+ */
+function holdScroll(dom: HTMLElement): { measure(): void; stop(): void } | null {
+  const page = dom.ownerDocument;
+  if (typeof ResizeObserver === 'undefined' || 'overflowAnchor' in page.documentElement.style)
+    return null;
+  let height: number | null = null;
+  const observer = new ResizeObserver(() => {
+    const box = dom.getBoundingClientRect();
+    const before = height;
+    height = box.height;
+    if (before === null || before === height || !dom.isConnected) return;
+    let scroller = dom.parentElement;
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+      scroller = scroller.parentElement;
+    // What scrolls the page is measured against the window.
+    const whole = !scroller || scroller === page.body || scroller === page.documentElement;
+    const top = whole ? 0 : scroller!.getBoundingClientRect().top;
+    if (box.top + before > top) return;
+    const scrolled = whole ? page.scrollingElement : scroller;
+    if (scrolled) scrolled.scrollTop += height - before;
+  });
+  observer.observe(dom);
+  return {
+    // ProseMirror holds the scroll itself for a change of the document.
+    measure: () => void (height = dom.getBoundingClientRect().height),
+    stop: () => observer.disconnect(),
+  };
+}
+
 export const imageView =
-  (images: ImageSource): NodeViewConstructor =>
-  (initial, view) => {
+  (images: ImageSource, pictures?: PictureSource): NodeViewConstructor =>
+  (initial, view, getPos) => {
     let node = initial;
     // In a table cell it stands in the text.
     const dom = document.createElement('figure');
@@ -379,12 +462,16 @@ export const imageView =
     const set = waiting.get(view) ?? new Set<WaitingPicture>();
     waiting.set(view, set);
     const resolve = createSourceResolver(() => images.resolveAsset, named);
+    const source = () => node.attrs.src as string;
 
+    /** What the host draws here; null for a photo. */
+    let drawn: PictureView | null = null;
     /** The address was there, the picture was not. */
     let failed = false;
     const load = () => {
+      if (drawn) return;
       img.alt = node.attrs.alt as string;
-      const src = node.attrs.src as string;
+      const src = source();
       // Without a resolver the address is the picture itself.
       if (!images.resolveAsset) {
         img.src = src;
@@ -393,6 +480,7 @@ export const imageView =
         return;
       }
       resolve(src, (url, state) => {
+        if (drawn) return;
         img.hidden = !url;
         note.hidden = Boolean(url);
         note.textContent = state === 'missing' ? images.missing : '';
@@ -403,25 +491,135 @@ export const imageView =
         } else set.add(picture);
       });
     };
-    const picture: WaitingPicture = { src: () => node.attrs.src as string, load };
+    const picture: WaitingPicture = { src: source, load };
     img.addEventListener('error', () => {
+      if (drawn) return;
       failed = true;
       set.add(picture);
     });
-    load();
+
+    const pointers = new Set<number>();
+    const lose = () => {
+      if (pointers.size) pictures?.onPointersLost?.(pointers);
+      pointers.clear();
+    };
+
+    let told = false;
+    let scroll: ReturnType<typeof holdScroll> = null;
+    const ask = () => {
+      told = !view.editable;
+      const here = () => (view.isDestroyed ? undefined : getPos());
+      return (
+        pictures?.pictureView?.(source(), {
+          readOnly: told,
+          select() {
+            const pos = here();
+            if (pos === undefined) return;
+            view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+            if (view.editable) view.focus();
+          },
+          remove() {
+            const pos = here();
+            if (pos !== undefined && view.editable) pictures.remove?.(pos);
+          },
+        }) ?? null
+      );
+    };
+    const show = (next: PictureView | null) => {
+      const old = drawn;
+      drawn = next;
+      dom.classList.toggle('photo', !next);
+      dom.classList.toggle('picture-view', Boolean(next));
+      scroll?.stop();
+      scroll = null;
+      // ProseMirror makes the element draggable once this view is made. A stroke must not drag the block.
+      delete (dom as Partial<HTMLElement>).draggable;
+      if (next) {
+        set.delete(picture);
+        dom.draggable = false;
+        Object.defineProperty(dom, 'draggable', {
+          configurable: true,
+          get: () => false,
+          set: () => {},
+        });
+        dom.replaceChildren(next.dom);
+        scroll = holdScroll(dom);
+      } else {
+        dom.draggable = true;
+        dom.replaceChildren(img, note);
+        load();
+      }
+      if (old) lose();
+      old?.destroy();
+    };
+    const blocks = pictureBlocks.get(view) ?? new Set<PictureBlock>();
+    const block: PictureBlock = {
+      dom,
+      src: source,
+      refresh() {
+        if (drawn?.update(source())) return;
+        const next = ask();
+        if (next || drawn) show(next);
+      },
+      open() {
+        if (!drawn?.open) return false;
+        drawn.open();
+        return true;
+      },
+      followEditable() {
+        if (!drawn || told === !view.editable) return;
+        told = !view.editable;
+        drawn.setReadOnly(told);
+      },
+    };
+    if (pictures?.pictureView) {
+      pictureBlocks.set(view, blocks.add(block));
+      dom.addEventListener(
+        'pointerdown',
+        ({ pointerId }) => {
+          if (!drawn) return;
+          pointers.add(pointerId);
+          pictures.onPointerDown?.(pointerId);
+        },
+        true,
+      );
+      // Something inside that can be dragged by itself, such as a link, stays where it is.
+      dom.addEventListener('dragstart', (event) => void (drawn && event.preventDefault()));
+    }
+    const first = ask();
+    if (first) show(first);
+    else load();
 
     return {
       dom,
       update(next) {
         if (next.type !== node.type) return false;
-        const changed = next.attrs.src !== node.attrs.src;
+        if (next.attrs.src === node.attrs.src) {
+          node = next;
+          return true;
+        }
+        if (drawn) {
+          if (!drawn.update(next.attrs.src as string)) return false;
+          node = next;
+          scroll?.measure();
+          return true;
+        }
         node = next;
-        if (changed) load();
+        const now = ask();
+        if (now) show(now);
+        else load();
         return true;
       },
+      // Files and blocks dropped on it are the editor's; all else that happens inside is the host's.
+      stopEvent: (event) =>
+        drawn !== null && !/^(?:drag(?:enter|over|leave|end)|drop)$/.test(event.type),
       ignoreMutation: () => true,
       destroy() {
         set.delete(picture);
+        blocks.delete(block);
+        scroll?.stop();
+        lose();
+        drawn?.destroy();
       },
     };
   };

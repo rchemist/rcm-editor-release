@@ -72,7 +72,7 @@ interface Remote {
 | --- | --- |
 | `view` | ProseMirror `EditorView` |
 | `readOnly` | 읽기 전용이 된 이유(`Problem[]`) 또는 `null` |
-| `held`, `flush()` | 대기 중인 도착 수, 지금 적용(조합 중이 아닐 때). 닫기 전에 부릅니다 |
+| `held`, `flush()` | 대기 중인 도착 수, 지금 적용(조합 중이 아니고, `pictureView` 안에서 누르고 있지 않을 때). 닫기 전에 부릅니다 |
 | `receive(update)`, `remoteArrived()` | `remote` 없이 넣기, 도착 알림 |
 | `find(words)` | 단어를 표시하고 첫 곳을 보여 줍니다. `{ at, count }`(지금 몇 번째인지, 모두 몇 곳인지. 없으면 0)를 돌려줍니다. 빈 배열이면 찾기를 끝냅니다 |
 | `findNext(dir)` | 다음(`1`, 기본)이나 이전(`-1`) 곳을 보여 주고 `{ at, count }`를 돌려줍니다. 끝에서 처음으로 돕니다. 커서와 초점은 그대로입니다. 지금 곳의 색은 `--rcm-note-found-current` |
@@ -80,6 +80,7 @@ interface Remote {
 | `refreshImages(src?)` | 기기에 없던 사진이 도착했을 때. 아직 보이지 않는 사진만 다시 불러오고, `src`를 주면 그 사진만 불러옵니다. 문서, 커서, 조합은 건드리지 않습니다 |
 | `insertFiles(files)` | 커서가 있는 최상위 블록 아래에 파일 카드들을 순서대로 넣고, 다음 블록이 줄이 아니면 줄 하나를 더합니다. 한 번의 실행 취소 단계입니다. 조합 중에는 선택을 옮기지 않습니다. 빈 목록·읽기 전용·닫힌 노트이거나 `src`가 없는 파일이 하나라도 있으면 `false`를 돌려주고 아무것도 쓰지 않습니다 |
 | `refreshFiles(src?)` | `describeFile`을 다시 물어 카드 모양을 갱신합니다. `src`를 주면 그 카드만 갱신합니다. 문서에는 쓰지 않습니다 |
+| `refreshPictureViews(src?)` | `pictureView`를 다시 물어봅니다. 이미 호스트가 그린 블록에는 `update(src)`를 부르고, `false`면 새로 묻습니다. 사진으로 보이던 블록은 `pictureView`에 묻습니다. `src`를 주면 그 블록만입니다. 문서에는 쓰지 않습니다 |
 | `imageSources()` | 노트의 사진 `src` 목록(표 칸 안 포함) |
 | `selectionRange()`, `setMarks(marks)`, `showMark(id)` | 글의 자리와 표시. 아래 "댓글 자리" |
 | `focusEnd()`, `destroy()` | |
@@ -96,6 +97,7 @@ interface Remote {
 | `onFiles(files, insert)` | 붙여넣거나 끌어다 놓은 파일 중 사진이 아닌 것(`uploadImage`가 없으면 사진도 포함). `insert(files)`는 나중에 불러도 떨어뜨린 블록 아래에 넣습니다. 그사이 그 블록이 지워졌으면 있던 자리에 넣고, 그사이 글을 썼으면 커서를 옮기지 않습니다. Finder에서 복사한 파일은 이름이 `text/plain`으로 함께 오는데, 그 경우 파일만 받고 글은 버립니다. `addPhotos`로 들어온 파일은 여기로 가지 않고 `onFilesRejected`로 갑니다 |
 | `describeFile(file)` | 파일 카드의 모양: `icon`, `detail`, `progress`(0–1), `state: 'missing'`. 없으면 기본 아이콘과 `size`를 B·KB·MB·GB로 보여줍니다. `detail`은 카드 너비의 35%까지 보이고 나머지는 줄임표가 됩니다. `refreshFiles()`로 다시 물어봅니다 |
 | `onOpenFile(file)` | 파일 카드를 누르거나 선택한 카드에서 Enter를 눌렀을 때. 읽기 전용 노트에서도 됩니다. 주면 카드가 `role="button"`이 되고 읽기 전용에서는 Tab으로 닿습니다 |
+| `pictureView(src, at)` | 줄 사이의 사진(최상위 `image` 블록)을 호스트가 직접 그립니다. 예: 손글씨 칸. `null`을 돌려주면 평소처럼 사진으로 보입니다. 아래 "직접 그리는 사진" |
 | `onImage(src)` | 노트에 없던 사진이 이 기기에서 들어올 때(올리기, 다른 노트에서 복사해 붙이기, 실행 취소·다시 실행). 같은 `src`로 여러 번 불릴 수 있습니다. 다른 기기에서 온 사진에는 부르지 않습니다 |
 | `isImageSrc(src)` | 붙여 넣은 HTML에서 남길 사진(기본: 주소·경로가 아닌 ID) |
 | `links` | 링크 허용(기본 끔). 노트 앱의 이전 편집 모듈은 `link` 꾸밈을 몰라 링크가 든 노트를 읽기 전용으로 엽니다 |
@@ -189,6 +191,32 @@ const comment: NoteSelectionItem = {
 - `showMark(id)`는 그 표시를 화면에 보이게 하고 `rcm-note-mark-current` 클래스를 붙입니다. 커서와 초점은 그대로입니다. `null`이면 끝냅니다. 보여 줄 것이 없으면 `false`를 돌려줍니다.
 - 모양은 `.rcm-note-mark`(`data-mark`에 id)와 `--rcm-note-mark-line`, `--rcm-note-mark-bg`, `--rcm-note-mark-current-bg`로 바꿉니다.
 - 선택 메뉴의 항목은 `render`를 쓰지 않습니다.
+
+## 직접 그리는 사진
+
+```ts
+pictureView: (src, at) => {
+  if (!isStrip(src)) return null; // 사진으로
+  const strip = makeStrip(src, { readOnly: at.readOnly });
+  return {
+    dom: strip.element,
+    update: (next) => strip.tryShow(next), // 같은 것의 새 내용일 때만 true
+    open: () => strip.openLarge(), // 선택한 블록에서 Enter. 없어도 됩니다
+    setReadOnly: (on) => strip.setReadOnly(on),
+    destroy: () => strip.close(),
+  };
+};
+```
+
+- 저장 형식은 `image` 그대로입니다. 이 옵션이 없는 앱과 이전 버전은 사진으로 보여 줍니다. 표 칸 안의 사진은 묻지 않습니다.
+- 콜백을 줄지는 노트를 열 때 정합니다. 그 뒤에 답이 달라지면 `refreshPictureViews()`를 부릅니다.
+- 안에서 일어나는 누름, 키, 입력, 포커스는 모두 호스트의 것입니다. 편집기는 거기서 끌기를 시작하지 않습니다. 그 위에 끌어다 놓은 것만 편집기가 받아 블록 아래에 넣습니다.
+- `at.select()`는 블록을 선택하고, `at.remove()`는 한 번의 실행 취소 단계로 지웁니다. 쓸 수 없는 노트에서 `remove()`는 아무것도 하지 않습니다.
+- **`update(src)`는 호스트에게 같은 것일 때만 `true`를 돌려주세요.** 블록이 생기거나 없어지면 편집기가 이웃 블록의 `src`로도 묻습니다. `false`면 그 블록을 새로 그립니다.
+- **블록마다 `dom`을 따로 만드세요.** 복사한 블록은 `src`가 같습니다. `destroy()`는 새 블록을 그린 뒤에 불릴 수 있습니다.
+- 안에서 누르고 있는 동안 다른 기기의 변경은 기다립니다. **그동안 호스트도 노트에 쓰지 마세요.** 획이 끝난 뒤에 쓰세요.
+- 터치나 펜으로 긋는 칸에는 호스트가 `touch-action: none`을 주고, `touchstart`에서 `preventDefault()`를 부르세요(`passive: false`). 스크롤이나 길게 누르기가 획을 끊지 않게 합니다.
+- 모양은 `.picture-view`(편집기가 감싼 요소)로 바꿉니다. 선택하면 `ProseMirror-selectednode`가 붙습니다.
 
 ## 표
 

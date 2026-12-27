@@ -17,6 +17,7 @@ import { noteKeyboardItems, noteSelectionItems, noteToolbarItems } from './items
 import { resolveNoteLabels, type NoteLabels } from './labels';
 import { openNote, type NoteHandle, type NoteOptions } from './note';
 import type { NoteMark } from './marks';
+import { inPictureView } from './view';
 import type * as Y from 'yjs';
 
 /** An item of the selection menu. `render` is not used there. */
@@ -117,7 +118,7 @@ function NoteBars({
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
-      if (event.code !== 'KeyA' || !note.isEditable) return;
+      if (event.code !== 'KeyA' || !note.isEditable || inPictureView(event.target)) return;
       event.preventDefault();
       chooseFiles(note, (files) => void note.addPhotos(files));
     };
@@ -214,6 +215,9 @@ export const NoteEditor = forwardRef(function NoteEditor(
         ? { describeFile: (file) => latest.current.describeFile?.(file) }
         : {}),
       ...(first.onOpenFile ? { onOpenFile: (file) => latest.current.onOpenFile?.(file) } : {}),
+      ...(first.pictureView
+        ? { pictureView: (src, at) => latest.current.pictureView?.(src, at) ?? null }
+        : {}),
       onUploadError: (error, file) => latest.current.onUploadError?.(error, file),
       onPendingUploadsChange: (count) => latest.current.onPendingUploadsChange?.(count),
       onImage: (src) => latest.current.onImage?.(src),
