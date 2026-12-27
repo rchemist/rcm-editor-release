@@ -43,8 +43,10 @@ const KNOWN: Record<string, { attrs: Record<string, (v: unknown) => boolean>; ho
   image: { attrs: { src: text, alt: text }, holds: [] },
   table: { attrs: {}, holds: ['table_row'] },
   table_row: { attrs: {}, holds: ['table_cell', 'table_header'] },
-  table_cell: { attrs: cellAttrs, holds: ['#', '@'] },
-  table_header: { attrs: cellAttrs, holds: ['#', '@'] },
+  table_cell: { attrs: cellAttrs, holds: ['#', '@', 'cell_image'] },
+  table_header: { attrs: cellAttrs, holds: ['#', '@', 'cell_image'] },
+  // As 0.11.0 could store a picture in a cell. Opening the note puts it right (`mendCells`).
+  cell_image: { attrs: { src: text, alt: text }, holds: [] },
 };
 const TOP = ['line', 'image', 'table'];
 
@@ -86,7 +88,7 @@ export function inspect(body: Y.XmlFragment, links = false): Problem[] {
         if (!Object.hasOwn(known.attrs, name)) reject(`attribute ${child.nodeName}.${name}`);
         else if (!known.attrs[name]!(value)) reject(`value of ${child.nodeName}.${name}`);
       }
-      if (child.nodeName === 'image' && typeof child.getAttribute('src') !== 'string')
+      if (/^(cell_)?image$/.test(child.nodeName) && typeof child.getAttribute('src') !== 'string')
         reject('image without a source');
       walk(child, known.holds, where);
     });
@@ -107,7 +109,12 @@ export function detach(doc: Y.Doc, ...updates: Uint8Array[]): Y.Doc {
 export function viewOnlyDoc(body: Y.XmlFragment): PMNode {
   const inline = (element: Y.XmlElement): PMNode[] =>
     element.toArray().flatMap((child) => {
-      if (!(child instanceof Y.XmlText)) return child instanceof Y.XmlElement ? inline(child) : [];
+      if (child instanceof Y.XmlElement) {
+        const src = child.getAttribute('src');
+        if (child.nodeName !== 'cell_image' || typeof src !== 'string') return inline(child);
+        return element.nodeName === 'line' ? [] : [nodes.cell_image.create({ src })];
+      }
+      if (!(child instanceof Y.XmlText)) return [];
       return (child.toDelta() as Delta[]).flatMap((op) => {
         const picture = isCellPicture(op.insert) && element.nodeName !== 'line';
         if (!picture && (typeof op.insert !== 'string' || !op.insert)) return [];

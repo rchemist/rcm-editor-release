@@ -317,6 +317,137 @@ describe('copied and pasted', () => {
   });
 });
 
+describe('a note 0.11.0 stored with pictures as elements in cells', () => {
+  type Part = string | [picture: string];
+  const cellWith = (...parts: Part[]) => {
+    const cell = new Y.XmlElement('table_cell');
+    cell.insert(
+      0,
+      parts.map((part) => {
+        if (typeof part === 'string') return new Y.XmlText(part);
+        const element = new Y.XmlElement('cell_image');
+        element.setAttribute('src', part[0]);
+        element.setAttribute('alt', '');
+        return element;
+      }),
+    );
+    return cell;
+  };
+  const damaged = (...cells: Part[][]) => {
+    const doc = noteDoc(9, '줄');
+    const [table, row] = [new Y.XmlElement('table'), new Y.XmlElement('table_row')];
+    row.insert(
+      0,
+      cells.map((parts) => cellWith(...parts)),
+    );
+    table.insert(0, [row]);
+    doc.getXmlFragment(BODY).insert(1, [table]);
+    return doc;
+  };
+  const cellIn = (doc: Y.Doc, i: number) =>
+    ((doc.getXmlFragment(BODY).get(1) as Y.XmlElement).get(0) as Y.XmlElement).get(
+      i,
+    ) as Y.XmlElement;
+  const text = (insert: string) => ({ insert });
+
+  it('is put right when it is opened, and can be written', () => {
+    const doc = damaged(
+      ['가', ['p'], '나'],
+      [['q'], '다'],
+      [['r']],
+      ['라', ['s'], ['t'], '마'],
+      ['바'],
+    );
+    const origins: boolean[] = [];
+    doc.on('update', (_update, _origin, _doc, transaction: Y.Transaction) =>
+      origins.push(transaction.local),
+    );
+    const side = open(doc);
+    expect(side.note.readOnly).toBeNull();
+    expect(stored(doc)).toEqual([
+      [text('가'), embed('p'), text('나')],
+      [embed('q'), text('다')],
+      [embed('r')],
+      [text('라'), embed('s'), embed('t'), text('마')],
+      [text('바')],
+    ]);
+    // A host that passes on only what was done on this device passes these on.
+    expect(origins).toEqual([true, true, true, true]);
+    expect(show(side)).toEqual(['줄', '가#p나', '#q다', '#r', '라#s#t마', '바']);
+    commands.undo(side.view.state, side.view.dispatch, side.view);
+    expect(show(side)[1]).toBe('가#p나');
+    // Nothing is left to do the next time.
+    const before = Y.encodeStateAsUpdate(doc);
+    side.note.destroy();
+    open(doc);
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+
+  it('has each picture and text once when two devices put it right apart', () => {
+    const base = damaged(['가', ['p'], '나'], [['q']]);
+    const [a, b] = [open(copyOf(base, 1)), open(copyOf(base, 2))];
+    expect(Y.encodeStateAsUpdate(a.doc)).toEqual(Y.encodeStateAsUpdate(b.doc));
+    into(a, 0, 3);
+    type(a, '다');
+    into(b, 1, 0);
+    type(b, '라');
+    exchange(a, b);
+    for (const side of [a, b]) expect(show(side)).toEqual(['줄', '가#p나다', '라#q']);
+  });
+
+  it('loses nothing when the cell was not the same on both devices', () => {
+    for (let place = 0; place < 4; place++) {
+      const base = damaged(['가', ['p'], '나']);
+      const [x, y] = [copyOf(base, 1), copyOf(base, 2)];
+      const cell = cellIn(x, 0);
+      if (place < 2) (cell.get(0) as Y.XmlText).insert(place, '새');
+      else (cell.get(2) as Y.XmlText).insert(place - 2, '새');
+      const [a, b] = [open(x), open(y)];
+      exchange(a, b);
+      expect(show(a)).toEqual(show(b));
+      for (const part of ['가', '#p', '나', '새']) expect(show(a)[1]).toContain(part);
+      expect(inspect(a.doc.getXmlFragment(BODY))).toEqual([]);
+      expect(a.doc.getXmlFragment(BODY).toString()).not.toContain('<cell_image');
+    }
+  });
+
+  it('is put right when it arrives, as often as it comes', () => {
+    const doc = damaged(['가', ['p'], '나']);
+    const side = open(copyOf(doc, 1));
+    const far = copyOf(side.doc, 2);
+    for (let i = 0; i < 3; i++) {
+      const known = Y.encodeStateVector(far);
+      const row = (far.getXmlFragment(BODY).get(1) as Y.XmlElement).get(0) as Y.XmlElement;
+      row.delete(0, 1);
+      row.insert(0, [cellWith('가', ['p'], '나')]);
+      side.note.receive(Y.encodeStateAsUpdate(far, known));
+      side.clock.advance(5000);
+      expect(side.note.readOnly).toBeNull();
+      expect(stored(side.doc)).toEqual([[text('가'), embed('p'), text('나')]]);
+      expect(show(side)).toEqual(['줄', '가#p나']);
+      Y.applyUpdate(far, Y.encodeStateAsUpdate(side.doc));
+    }
+  });
+
+  it('is only shown when it cannot be written', () => {
+    const locked: [NoteOptions, (doc: Y.Doc) => void][] = [
+      [{ readOnly: true }, () => {}],
+      [{ isReadOnly: () => true }, () => {}],
+      [{}, (doc) => doc.getXmlFragment(BODY).insert(0, [new Y.XmlElement('unheard')])],
+      [{}, (doc) => cellIn(doc, 1).insert(0, [new Y.XmlElement('unheard')])],
+    ];
+    for (const [options, change] of locked) {
+      const doc = damaged(['가', ['p'], '나'], ['다', ['q']]);
+      change(doc);
+      const before = Y.encodeStateAsUpdate(doc);
+      const side = open(doc, options);
+      expect(side.view.editable).toBe(false);
+      expect(show(side)).toEqual(expect.arrayContaining(['가#p나', '다#q']));
+      expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+    }
+  });
+});
+
 describe('what is stored', () => {
   const problems = (cell: unknown, where = 'table_cell') => {
     const side = note([[['가']]]);
@@ -331,6 +462,85 @@ describe('what is stored', () => {
     (holder.get(0) as Y.XmlText).insertEmbed(0, cell as object);
     return inspect(copy.getXmlFragment(BODY)).length;
   };
+  it('stays the same when a block is moved past the table', () => {
+    const blocks = [
+      () => nodes.image.create({ src: 'big' }),
+      () => nodes.line.create(null, schema.text('다른 줄')),
+    ];
+    for (const block of blocks)
+      for (const from of [0, 1, 2])
+        for (const to of [0, 1, 2]) {
+          const side = note([[['가', '#p', '나'], ['#q']]]);
+          const { view, doc } = side;
+          const start = (index: number, tr = view.state.tr) => {
+            let at = 0;
+            for (let i = 0; i < index; i++) at += tr.doc.child(i).nodeSize;
+            return at;
+          };
+          const node = block();
+          view.dispatch(view.state.tr.insert(start(from), node));
+          const tr = view.state.tr.delete(start(from), start(from) + node.nodeSize);
+          view.dispatch(tr.insert(start(to, tr), node));
+          expect(view.state.doc.child(to).eq(node)).toBe(true);
+          expect(inspect(doc.getXmlFragment(BODY))).toEqual([]);
+          expect(stored(doc)).toEqual([
+            [{ insert: '가' }, embed('p'), { insert: '나' }],
+            [embed('q')],
+          ]);
+          expect(viewOnlyDoc(doc.getXmlFragment(BODY)).toJSON()).toEqual(view.state.doc.toJSON());
+          side.note.destroy();
+        }
+  });
+
+  it('is what the editor shows when a line is moved under two tables', () => {
+    const side = note([[['#p', '가나다'], ['라']]]);
+    const { view, doc } = side;
+    const second = nodes.table.create(null, [
+      nodes.table_row.create(null, [
+        nodes.table_cell.create(null, schema.text('마')),
+        nodes.table_cell.create(),
+      ]),
+    ]);
+    const end = () => view.state.doc.content.size;
+    view.dispatch(view.state.tr.insert(end(), [second, nodes.image.create({ src: 'big' })]));
+    const line = view.state.doc.child(0);
+    const tr = view.state.tr.delete(0, line.nodeSize);
+    view.dispatch(tr.insert(tr.doc.content.size, line));
+    expect(stored(doc)).toEqual([
+      [embed('p'), { insert: '가나다' }],
+      [{ insert: '라' }],
+      [{ insert: '마' }],
+      [],
+    ]);
+  });
+
+  it('stays the same when the table is cut, pasted, deleted, undone and redone', () => {
+    const side = note([[['가', '#p', '나'], ['#q']]]);
+    const { view, doc } = side;
+    const wanted = [[{ insert: '가' }, embed('p'), { insert: '나' }], [embed('q')]];
+    const step = (command: typeof commands.undo) => command(view.state, view.dispatch, view);
+    const check = (tables: number) => {
+      expect(inspect(doc.getXmlFragment(BODY))).toEqual([]);
+      expect(doc.getXmlFragment(BODY).toString()).not.toContain('<cell_image');
+      expect(stored(doc)).toEqual(Array.from({ length: tables }, () => wanted).flat());
+    };
+    const at = view.state.doc.child(0).nodeSize;
+    const table = view.state.doc.child(1);
+    const pause = () => side.clock.advance(5000);
+    view.dispatch(view.state.tr.delete(at, at + table.nodeSize));
+    check(0);
+    pause();
+    view.dispatch(view.state.tr.insert(0, table));
+    check(1);
+    view.dispatch(view.state.tr.insert(view.state.doc.content.size, table));
+    check(2);
+    while (step(commands.undo))
+      expect(doc.getXmlFragment(BODY).toString()).not.toContain('<cell_image');
+    while (step(commands.redo))
+      expect(doc.getXmlFragment(BODY).toString()).not.toContain('<cell_image');
+    check(2);
+  });
+
   it('is known only in its exact form, and only in cells', () => {
     const image = { src: 'a', alt: '' };
     expect(problems({ image })).toBe(0);

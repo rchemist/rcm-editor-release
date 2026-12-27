@@ -350,6 +350,38 @@ function operations(rng: Rng, fresh: () => string, joins: boolean) {
       },
     },
     {
+      name: 'picture block',
+      weight: joins ? 2 : 0,
+      deletes: false,
+      moves: false,
+      run: (s) => {
+        if (place(s, 'line'))
+          s.view.dispatch(
+            s.view.state.tr.insert(
+              s.view.state.selection.$from.after(1),
+              nodes.image.create({ src: 'block' }),
+            ),
+          );
+      },
+    },
+    {
+      name: 'move a block',
+      weight: joins ? 3 : 0,
+      deletes: false,
+      moves: true,
+      run: (s) => {
+        const { doc, tr } = s.view.state;
+        const ends = [0];
+        doc.forEach((node, at) => void ends.push(at + node.nodeSize));
+        const i = rng.below(doc.childCount);
+        const block = doc.child(i);
+        // A table is not dragged as one. Moved past another, y-prosemirror writes one over the other.
+        if (block.type === nodes.table) return;
+        tr.delete(ends[i]!, ends[i + 1]!);
+        s.view.dispatch(tr.insert(tr.mapping.map(ends[rng.below(ends.length)]!), block));
+      },
+    },
+    {
       name: 'delete across lines',
       weight: joins ? 2 : 0,
       deletes: true,
@@ -484,6 +516,9 @@ function play(seed: number, joins: boolean, tally: Tally) {
       expected.toJSON(),
     );
     expect([a.note.readOnly, b.note.readOnly]).toEqual([null, null]);
+    expect(a.doc.getXmlFragment(BODY).toString(), where('stored wrongly')).not.toContain(
+      '<cell_image',
+    );
 
     const merged = chars(a.doc);
     const present = new Set(merged);

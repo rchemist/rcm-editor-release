@@ -33,6 +33,7 @@ import { noteLink, stripLinks } from './link';
 import { CLEANER_DELAY_MS, hasOfficeMarks, loadCleaner, whenIdle, type Cleaner } from './paste';
 import { detach, inspect, viewOnlyDoc, type Problem } from './compat';
 import { autoLink } from './autoLink';
+import { mendCells } from './cellPictures';
 import { shapePasted } from './pasteHtml';
 import { outOfCell } from './clipboard';
 import { AFTER_REMOTE, createEditor, endUndoStep } from './editor';
@@ -146,6 +147,8 @@ export interface NoteOptions {
 }
 
 const REMOTE = Symbol('remote');
+/** Origin of the repair of a note, which is no edit: undo leaves it. */
+const MEND = Symbol('mend');
 
 /**
  * How far below the least waiting id a stand-in id is taken, as a part of that id. Two devices that
@@ -583,6 +586,8 @@ export function openNote(
     else view.pasteText(text, event);
   }
 
+  const mend = () => mendCells(body, () => fragmentIn(detach(doc), body), MEND);
+
   function lock(problems: Problem[], copy: Y.Doc) {
     readOnly = problems;
     order.applied();
@@ -590,6 +595,7 @@ export function openNote(
     marks.check();
     const selected = view.state.selection instanceof TextSelection ? marks.selected() : null;
     shownBody = fragmentIn(copy, body);
+    mendCells(shownBody, () => fragmentIn(detach(copy), body), MEND);
     const shown = viewOnlyDoc(shownBody);
     const range = selected && marks.locate(selected, shown);
     const state = EditorState.create({
@@ -728,6 +734,7 @@ export function openNote(
   const start = detach(doc);
   const unreadable = inspect(fragmentIn(start, body), links);
   if (!options.readOnly && unreadable.length === 0 && !options.isReadOnly?.()) {
+    mend();
     view = createEditor(mount, body, {
       ...parts,
       plugins: [transfers, finder()],
@@ -845,6 +852,7 @@ export function openNote(
       remote.apply();
       order.applied();
       if (options.isReadOnly?.()) return lock([], detach(doc));
+      mend();
       restoreSelection(selection);
     } finally {
       applying = false;
