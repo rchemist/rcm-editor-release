@@ -32,7 +32,7 @@ const ref = useRef<NoteHandle>(null);
 
 `body`가 바뀌면 다른 노트를 엽니다. `remote`, `links`, `editorProps`, 사진 자리에 보이는 문구는 노트를 열 때 읽고, `uploadImage`·`resolveAsset`·`isImageSrc`·`onFilesRejected`는 열 때 있었는지만 봅니다. 콜백은 부를 때마다 최신 것을 씁니다. React 없이 쓰려면 `openNote(element, body, options)`가 같은 `NoteHandle`을 돌려줍니다.
 
-`note.css`는 `styles.css`와 별개입니다. 색·글꼴은 `--rcm-editor-*` 변수로 바꿉니다.
+`note.css`는 `styles.css`와 별개입니다. 색·글꼴은 `--rcm-editor-*` 변수로 바꿉니다. 번호 목록의 세 자리 번호는 본문 왼쪽 밖으로 약 12px 나가므로, 노트 왼쪽에 그만큼 여백을 두세요.
 
 ## 문서 형식
 

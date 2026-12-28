@@ -86,6 +86,8 @@
   position: absolute;
   right: calc(100% - 1.5rem);
   top: 0;
+  /* Wider than the gap from 10 on: it grows to the left, away from the text. */
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .rcm-note [data-kind='check'] {

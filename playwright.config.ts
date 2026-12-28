@@ -23,7 +23,12 @@ export default defineConfig({
     {
       // Memo mode on a phone (touch, coarse pointer); only these specs run here.
       name: 'webkit-mobile',
-      testMatch: ['memo*.spec.ts', 'note-picture-view.spec.ts', 'note-fast-enter.spec.ts'],
+      testMatch: [
+        'memo*.spec.ts',
+        'note-picture-view.spec.ts',
+        'note-fast-enter.spec.ts',
+        'note-numbers.spec.ts',
+      ],
       use: { ...devices['iPhone 15'] },
     },
   ],
