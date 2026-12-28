@@ -24,6 +24,7 @@ import { writeAround } from './cellPictures';
 import { clipboardSerializer, parseText } from './clipboard';
 import { editingKeymap, typingShortcut } from './commands';
 import { nodes, schema } from './schema';
+import { fastEnter } from './fastEnter';
 import {
   fileView,
   imageView,
@@ -266,6 +267,7 @@ export function createEditor(
     // A note with nothing in it still shows a line to type in; it is stored with the first key.
     doc: doc.childCount ? doc : schema.node('doc', null, [nodes.line.create()]),
     plugins: [
+      fastEnter(),
       ...(parts.plugins ?? []),
       sync(body, { mapping }),
       yUndoPlugin(),
