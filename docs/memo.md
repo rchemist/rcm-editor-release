@@ -60,7 +60,7 @@ editor.commands.replaceImageSrc('local_42', { src: 'a_7f3k2m9x', width: 1200, he
 
 ## 선택 메뉴와 자판 단추 줄
 
-- `selectionMenu`(기본 켬): 굵게·기울임·밑줄·링크(추가·수정·제거)·블록 바꾸기. `selectionMenu={{ items: ['bold', 'link'] }}`로 고르거나 `false`로 끕니다. 터치 기기에서는 선택 영역 **아래**에 떠서 기본 선택 손잡이·OS 메뉴를 가리지 않습니다. IME 조합 중에는 숨습니다.
+- `selectionMenu`(기본 켬): 굵게·기울임·밑줄·링크(추가·수정·제거)·블록 바꾸기. `selectionMenu={{ items: ['bold', 'link'] }}`로 고르거나 `false`로 끕니다. 터치 기기에서는 선택 영역 **아래**에 떠서 기본 선택 손잡이·OS 메뉴를 가리지 않습니다. iPhone·iPad에서는 시스템 메뉴 자리를 비워 두므로 글에서 조금 더 떨어져 뜨고, 아래에 자리가 없으면 위로 옮깁니다. IME 조합 중에는 숨습니다.
 - `keyboardBar`: `'auto'`(기본, 터치 기기에서 편집 중일 때만) · `'always'` · `false`. `visualViewport`로 화면 자판 바로 위에 붙습니다. 단추는 `keyboardBarItems`로 바꿉니다.
 
 ```tsx

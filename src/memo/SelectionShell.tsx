@@ -11,6 +11,8 @@ const keepSelection = (event: { preventDefault: () => void }) => event.preventDe
 const GAP = 8;
 const HANDLE_CLEARANCE = 32;
 const EDGE = 4;
+/** iOS shows its cut/copy/paste callout 15 to 59 px below the selected line, or above it. */
+const CALLOUT_CLEARANCE = 68;
 
 /**
  * Re-renders on editor transactions and tracks whether focus is in the editing area or in the
@@ -90,6 +92,13 @@ export function isCoarsePointer(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 }
 
+/** iPhone or iPad; an iPad may say it is a Mac. */
+function isIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const { userAgent, platform, maxTouchPoints } = navigator;
+  return /iPhone|iPad|iPod/.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+}
+
 /** Places the menu next to the selection, inside the visual viewport. */
 function place(editor: BarEditor, menu: HTMLElement, touch: boolean) {
   let from: { left: number; top: number; bottom: number };
@@ -111,6 +120,13 @@ function place(editor: BarEditor, menu: HTMLElement, touch: boolean) {
   if (touch) {
     top = to.bottom + HANDLE_CLEARANCE;
     if (top + height > maxY) top = from.top - height - GAP;
+    if (isIOS()) {
+      // Which side the callout takes cannot be told, so it is cleared on both.
+      const below = to.bottom + CALLOUT_CLEARANCE;
+      const above = from.top - height - CALLOUT_CLEARANCE;
+      if (below + height <= maxY) top = below;
+      else if (above >= minY) top = above;
+    }
   } else {
     top = from.top - height - GAP;
     if (top < minY) top = to.bottom + GAP;

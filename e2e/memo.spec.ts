@@ -363,6 +363,8 @@ test.describe('touch', () => {
     const bottom = (await coords(page, 23)).bottom;
     const box = (await menu.boundingBox())!;
     expect(box.y).toBeGreaterThan(bottom + 24);
+    // Room for the iOS callout: this project has an iPhone user agent.
+    expect(box.y).toBeGreaterThanOrEqual(bottom + 60);
     const viewport = page.viewportSize()!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);

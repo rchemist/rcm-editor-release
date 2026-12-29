@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # reference check: Gotenberg PDF generation over the example server path.
 #   npm run check:pdf  (run ONLY through the HARNESS gate:
-#     HARNESS_TEST_ROLE=gate sh ~/.claude/locks/test_gate.sh -- npm run check:pdf)
+#     desk gate -- npm run check:pdf)
 # Renders 3 inputs (mixed-font Korean text, images/pageBreak, generated multi-page
 # table) through examples/pdf-server/ -> Gotenberg, then verifies with
 # pdftotext/pdffonts (local poppler-utils, or a pinned debian container running

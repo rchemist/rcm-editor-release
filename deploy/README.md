@@ -19,7 +19,7 @@ docker compose -f deploy/compose.pdf.yaml -p pdf-local1 down -v --remove-orphans
 정식 검사는 `npm run check:pdf`(`scripts/pdf-check.sh`)가 같은 과정을 자동화한다. 고유
 프로젝트명(`-p pdfcheck-<id>`), `trap ... EXIT` 정리, 실행 뒤 남은 컨테이너·볼륨·네트워크가
 0개임을 확인한다. Docker 호출은 HARNESS 게이트
-(`HARNESS_TEST_ROLE=gate sh ~/.claude/locks/test_gate.sh -- <cmd>`) 안에서만 한다.
+(`desk gate -- <cmd>`) 안에서만 한다.
 
 ## 이미지와 플래그
 

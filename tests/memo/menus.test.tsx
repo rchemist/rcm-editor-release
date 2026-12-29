@@ -250,3 +250,86 @@ describe('KeyboardBar', () => {
     expect(t.getByTestId('rcm-keyboard-bar').style.bottom).toBe('300px');
   });
 });
+
+describe('SelectionMenu placement', () => {
+  const IPHONE = {
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15',
+    platform: 'iPhone',
+    maxTouchPoints: 5,
+  };
+  const IPAD_AS_MAC = {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+    platform: 'MacIntel',
+    maxTouchPoints: 5,
+  };
+  const ANDROID = {
+    userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Mobile',
+    platform: 'Linux armv81',
+    maxTouchPoints: 5,
+  };
+  const MAC = { ...IPAD_AS_MAC, maxTouchPoints: 0 };
+  const sizes = { offsetWidth: 100, offsetHeight: 40 };
+  const originals = Object.keys(sizes).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)] as const,
+  );
+
+  afterEach(() => {
+    for (const [key, original] of originals) {
+      if (original) Object.defineProperty(HTMLElement.prototype, key, original);
+      else Reflect.deleteProperty(HTMLElement.prototype, key);
+    }
+  });
+
+  /** Opens a 100 x 40 menu for a selection on a line at `lineTop`, 20 px high. */
+  function placed(
+    device: typeof IPHONE,
+    lineTop: number,
+    { coarse = true, viewHeight = 800 } = {},
+  ) {
+    for (const [key, value] of Object.entries(sizes)) {
+      Object.defineProperty(HTMLElement.prototype, key, { configurable: true, get: () => value });
+    }
+    stubPointer(coarse);
+    vi.stubGlobal('navigator', device);
+    vi.stubGlobal('visualViewport', undefined);
+    vi.stubGlobal('innerWidth', 400);
+    vi.stubGlobal('innerHeight', viewHeight);
+    const t = mountMenu();
+    vi.spyOn(t.editor.view, 'coordsAtPos').mockImplementation((pos) => {
+      const left = pos === 1 ? 100 : 200;
+      return { left, right: left, top: lineTop, bottom: lineTop + 20 };
+    });
+    focus(t.editor);
+    select(t.editor, 1, 6);
+    const { left, top } = t.must('menu').style;
+    return { left, top };
+  }
+
+  it('leaves room for the iOS callout below the selection', () => {
+    expect(placed(IPHONE, 200)).toEqual({ left: '150px', top: '288px' });
+  });
+
+  it('moves above on iOS, with the same room, when it does not fit below', () => {
+    expect(placed(IPHONE, 700)).toEqual({ left: '150px', top: '592px' });
+  });
+
+  it('falls back to the plain touch place when iOS has room on neither side', () => {
+    expect(placed(IPHONE, 90, { viewHeight: 200 })).toEqual({ left: '150px', top: '142px' });
+  });
+
+  it('treats an iPad that says it is a Mac as iOS', () => {
+    expect(placed(IPAD_AS_MAC, 200)).toEqual({ left: '150px', top: '288px' });
+  });
+
+  it('keeps the Android place below the selection', () => {
+    expect(placed(ANDROID, 200)).toEqual({ left: '150px', top: '252px' });
+  });
+
+  it('keeps the Android place above the selection', () => {
+    expect(placed(ANDROID, 720)).toEqual({ left: '150px', top: '672px' });
+  });
+
+  it('keeps the mouse place above the selection', () => {
+    expect(placed(MAC, 200, { coarse: false })).toEqual({ left: '50px', top: '152px' });
+  });
+});
